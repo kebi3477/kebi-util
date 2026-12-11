@@ -94,6 +94,37 @@ private struct SpaceCard: View {
     typealias Layout = NotchSpaceSwitcher.Layout
 
     private var isEditing: Bool { switcher.editingKey == space.key }
+    private var isConfirmingRemoval: Bool { switcher.pendingRemovalKey == space.key }
+
+    /// Second step after ×, since removing closes every window on the desktop.
+    private var removalConfirmation: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.black.opacity(0.78))
+            VStack(spacing: 8) {
+                Text(space.isFullscreen ? "이 창을 닫을까요?" : "창을 모두 닫고\n데스크탑을 지울까요?")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white)
+                HStack(spacing: 6) {
+                    Button("취소") { switcher.pendingRemovalKey = nil }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                    Button("삭제") { switcher.remove(space) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.red.opacity(0.9)))
+                }
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -119,8 +150,30 @@ private struct SpaceCard: View {
                             .padding(6)
                     }
                 }
+                .overlay {
+                    if isConfirmingRemoval { removalConfirmation }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if hovering && !isConfirmingRemoval && !isEditing && switcher.canRemove(space) {
+                        Button {
+                            switcher.pendingRemovalKey = space.key
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(Color.black.opacity(0.75)))
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(6)
+                        .help("이 데스크탑의 창을 모두 닫고 데스크탑 삭제")
+                    }
+                }
                 .contentShape(Rectangle())
-                .onTapGesture { switcher.select(space) }
+                .onTapGesture {
+                    if !isConfirmingRemoval { switcher.select(space) }
+                }
 
             label
                 .padding(.horizontal, 2)

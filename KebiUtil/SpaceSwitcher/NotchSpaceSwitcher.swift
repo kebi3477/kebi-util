@@ -54,6 +54,10 @@ final class NotchSpaceSwitcher {
     var editingKey: String? {
         didSet { if editingKey != nil { panel?.makeKey() } }
     }
+    /// The desktop whose × was pressed and is waiting for "삭제" to be confirmed.
+    var pendingRemovalKey: String?
+    /// True while a desktop is being removed; hovering the notch is ignored meanwhile.
+    private(set) var isBusy = false
 
     // MARK: Private
 
@@ -138,7 +142,7 @@ final class NotchSpaceSwitcher {
             openTask = nil
             return
         }
-        guard !suppressUntilLeave, openTask == nil else { return }
+        guard !suppressUntilLeave, !isBusy, openTask == nil else { return }
         // The notch is busy with face unlock or onboarding — don't cover it.
         guard NotchOverlayController.shared.phase == .closed else { return }
         // Short dwell so sweeping across the top of the screen doesn't pop the sheet.
@@ -164,7 +168,9 @@ final class NotchSpaceSwitcher {
         // Refresh the desktop you're on so its preview is current.
         Task { await SpaceSnapshotStore.shared.captureCurrentSpaces() }
 
+        pendingRemovalKey = nil
         let panel = self.panel ?? makePanel()
+        panel.alphaValue = 1
         let size = CGSize(width: openSize.width + Layout.shadowPadding * 2, height: openSize.height + Layout.shadowPadding)
         panel.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
                               width: size.width, height: size.height), display: false)
@@ -213,9 +219,42 @@ final class NotchSpaceSwitcher {
 
     func select(_ space: DesktopSpace) {
         let all = spaces
-        close(animated: false)
+        hideImmediately()
+        // Give the WindowServer a beat to drop the panel before the slide starts; otherwise
+        // the slide's snapshot still contains the black sheet and it lingers on screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            SpaceCatalog.switchTo(space, in: all)
+        }
+    }
+
+    /// Whether `space` can be removed: full-screen spaces always (closing their window
+    /// ends them), regular desktops only while at least one other remains.
+    func canRemove(_ space: DesktopSpace) -> Bool {
+        space.isFullscreen || spaces.filter { !$0.isFullscreen }.count > 1
+    }
+
+    /// Closes every window on `space` and removes it. Runs after the sheet is gone.
+    func remove(_ space: DesktopSpace) {
+        guard let screen = activeScreen, !isBusy else { return }
+        hideImmediately()
+        isBusy = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            await SpaceCatalog.removeDesktop(space, on: screen)
+            SpaceSnapshotStore.shared.forget(space)
+            self.isBusy = false
+        }
+    }
+
+    private func hideImmediately() {
+        stopWatching()
+        editingKey = nil
+        pendingRemovalKey = nil
+        closeTask?.cancel()
+        panel?.alphaValue = 0
+        panel?.orderOut(nil)
+        isExpanded = false
         suppressUntilLeave = true
-        SpaceCatalog.switchTo(space, in: all)
     }
 
     func rename(_ space: DesktopSpace, to name: String) {
@@ -300,7 +339,14 @@ final class NotchSpaceSwitcher {
         let panel = SwitcherPanel()
         let host = NSHostingView(rootView: NotchSpaceSwitcherView(switcher: self, store: SpaceSnapshotStore.shared))
         host.sizingOptions = []
-        panel.contentView = host
+        // A plain container as the content view keeps SwiftUI from driving the window's size
+        // constraints; as the direct content view it re-requested a constraint pass while one
+        // was running and AppKit threw.
+        let container = NSView(frame: panel.contentRect(forFrameRect: panel.frame))
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        panel.contentView = container
         self.panel = panel
         return panel
     }

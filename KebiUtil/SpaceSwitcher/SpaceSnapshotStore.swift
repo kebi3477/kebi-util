@@ -57,6 +57,16 @@ final class SpaceSnapshotStore {
         UserDefaults.standard.set(names, forKey: Self.namesKey)
     }
 
+    /// Drops the name and cached preview of a desktop that no longer exists.
+    func forget(_ space: DesktopSpace) {
+        images[space.key] = nil
+        if names[space.key] != nil {
+            names[space.key] = nil
+            UserDefaults.standard.set(names, forKey: Self.namesKey)
+        }
+        try? FileManager.default.removeItem(at: fileURL(for: space.key))
+    }
+
     // MARK: - Capture
 
     func startObserving() {
