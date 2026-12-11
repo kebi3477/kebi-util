@@ -17,3 +17,6 @@ __pycache__/
 
 # Local release notes
 RELEASING.md
+
+# Personal-only assets (e.g. the local app icon) — never committed
+local/
