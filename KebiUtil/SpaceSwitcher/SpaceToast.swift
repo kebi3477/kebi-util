@@ -6,7 +6,8 @@
 //  switcher), the notch briefly grows downward and shows the new desktop's number and
 //  name. Rapid switches reuse the visible toast and just swap the text, restarting the
 //  timer, so every name shows without stacking windows. Opening the notch switcher
-//  dismisses it at once.
+//  dismisses it at once. It unfolds only once the desktop slide is over — during the
+//  slide even an all-desktops window is carried off-screen with the desktop being left.
 //
 
 import AppKit
@@ -25,6 +26,8 @@ final class SpaceToast {
         static let shadowPadding: CGFloat = 24
         static let visibleSeconds: Double = 1.4
         static let detectRetries = 4
+        /// Upper bound on waiting for a desktop slide to finish before unfolding.
+        static let maxSlideWait: Double = 1.6
     }
 
     // MARK: State read by the view
@@ -41,7 +44,7 @@ final class SpaceToast {
     private var observer: NSObjectProtocol?
     private var hideTask: DispatchWorkItem?
     private var retryTask: DispatchWorkItem?
-    private var orderOutTask: DispatchWorkItem?
+    private var revealTask: Task<Void, Never>?
     /// Last current space per display, so only the display that changed shows a toast.
     private var lastSpaceByDisplay: [String: Int] = [:]
 
@@ -59,6 +62,15 @@ final class SpaceToast {
     private func start() {
         guard observer == nil else { return }
         recordCurrentSpaces()
+        // Put the (still folded, invisible) window up now, while no desktop is sliding.
+        if let screen = NSScreen.main {
+            let panel = self.panel ?? makePanel()
+            closedSize = NotchGeometry.forScreen(screen).isPhysicalNotch ? NotchGeometry.forScreen(screen).closedSize : CGSize(width: 120, height: 0)
+            let size = CGSize(width: Layout.windowWidth, height: closedSize.height + Layout.bandHeight + Layout.shadowPadding)
+            panel.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
+                                  width: size.width, height: size.height), display: false)
+            panel.orderFrontRegardless()
+        }
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { _ in
@@ -71,6 +83,7 @@ final class SpaceToast {
         observer = nil
         retryTask?.cancel()
         dismiss()
+        panel?.orderOut(nil)
     }
 
     private func recordCurrentSpaces() {
@@ -115,7 +128,7 @@ final class SpaceToast {
         // Stay out of the way of the switcher sheet, desktop removal, and face unlock.
         let switcher = NotchSpaceSwitcher.shared
         guard !switcher.isExpanded, !switcher.isBusy,
-              NotchOverlayController.shared.phase == .closed else { return }
+              !NotchOverlayController.shared.isOccupyingNotch else { return }
 
         show(space: space, on: screen)
     }
@@ -133,42 +146,66 @@ final class SpaceToast {
 
         let panel = self.panel ?? makePanel()
         let size = CGSize(width: Layout.windowWidth, height: closedSize.height + Layout.bandHeight + Layout.shadowPadding)
-        panel.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
-                              width: size.width, height: size.height), display: false)
-        orderOutTask?.cancel()
-        panel.orderFrontRegardless()
-
-        let wasVisible = isVisible
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-            title = newTitle
-            number = newNumber
-            revision += 1
-            openSize = CGSize(width: width, height: closedSize.height + Layout.bandHeight)
-            if !wasVisible { isVisible = true }
-        }
+        let frame = CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
+                           width: size.width, height: size.height)
+        // Only when the display changed: moving the window mid-slide would fight the WindowServer.
+        if panel.frame != frame { panel.setFrame(frame, display: false) }
+        if !panel.isVisible { panel.orderFrontRegardless() }
 
         hideTask?.cancel()
-        let task = DispatchWorkItem { [weak self] in self?.hide() }
-        hideTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + Layout.visibleSeconds, execute: task)
+        revealTask?.cancel()
+        revealTask = Task { @MainActor [weak self] in
+            // While the desktop slides, even an all-desktops window travels off-screen with
+            // the desktop being left and only snaps back once the slide is over (~1s).
+            // Unfolding before then would show the toast sliding away — wait it out.
+            let start = Date()
+            while !Self.isSettled(panel), Date().timeIntervalSince(start) < Layout.maxSlideWait {
+                try? await Task.sleep(for: .milliseconds(30))
+                if Task.isCancelled { return }
+            }
+            guard let self, !Task.isCancelled else { return }
+            let wasVisible = self.isVisible
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                self.title = newTitle
+                self.number = newNumber
+                self.revision += 1
+                self.openSize = CGSize(width: width, height: self.closedSize.height + Layout.bandHeight)
+                if !wasVisible { self.isVisible = true }
+            }
+            let task = DispatchWorkItem { [weak self] in self?.hide() }
+            self.hideTask = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + Layout.visibleSeconds, execute: task)
+        }
     }
 
+    /// True while a desktop slide is carrying the (always-up) toast window off its place.
+    var isDesktopSliding: Bool {
+        guard let panel, panel.isVisible else { return false }
+        return !Self.isSettled(panel)
+    }
+
+    /// Whether the WindowServer has the window where AppKit put it, i.e. no desktop slide
+    /// is carrying it along right now.
+    private static func isSettled(_ panel: NSPanel) -> Bool {
+        guard let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(panel.windowNumber))
+                            as? [[String: Any]])?.first,
+              let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
+        else { return true }
+        // Horizontal slide only, so x alone tells (CG and AppKit share the x axis).
+        return abs(bounds.minX - panel.frame.minX) < 2
+    }
+
+    /// Folds the toast back into the notch. The window itself stays up (transparent,
+    /// click-through), so its on-screen position can tell when a desktop slide is over.
     private func hide() {
         withAnimation(.spring(response: 0.3, dampingFraction: 1.0)) { isVisible = false }
-        let task = DispatchWorkItem { [weak self] in
-            guard let self, !self.isVisible else { return }
-            self.panel?.orderOut(nil)
-        }
-        orderOutTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: task)
     }
 
     /// Removes the toast immediately (no animation) — used when the switcher sheet opens.
     func dismiss() {
         hideTask?.cancel()
-        orderOutTask?.cancel()
+        revealTask?.cancel()
         isVisible = false
-        panel?.orderOut(nil)
     }
 
     private func makePanel() -> NSPanel {
@@ -217,6 +254,8 @@ private struct SpaceToastView: View {
                 )
                 .fill(Color.black)
                 .shadow(color: .black.opacity(visible ? 0.35 : 0), radius: 12, y: 5)
+                // The window stays up between toasts, so nothing may show while folded.
+                .opacity(visible ? 1 : 0)
 
                 HStack(spacing: 8) {
                     if let number = toast.number {

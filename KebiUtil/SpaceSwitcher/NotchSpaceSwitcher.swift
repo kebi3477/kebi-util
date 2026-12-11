@@ -17,7 +17,10 @@
 //
 
 import AppKit
+import OSLog
 import SwiftUI
+
+private let log = Logger(subsystem: "dev.kebi.util", category: "SpaceSwitcher")
 
 @MainActor
 @Observable
@@ -62,7 +65,9 @@ final class NotchSpaceSwitcher {
     /// The desktop whose × was pressed and is waiting for "삭제" to be confirmed.
     var pendingRemovalKey: String?
     /// True while a desktop is being added, moved or removed; hovering the notch is ignored meanwhile.
-    private(set) var isBusy = false
+    private(set) var isBusy = false {
+        didSet { busySince = isBusy ? Date() : nil }
+    }
     /// The card being dragged to a new position, and the slot it would drop into.
     private(set) var draggingKey: String?
     private(set) var dropIndex: Int?
@@ -92,6 +97,9 @@ final class NotchSpaceSwitcher {
     private var outsideSince: Date?
     /// Set when the sheet closes, so the cursor still resting on the notch doesn't reopen it at once.
     private var suppressUntilLeave = false
+    private var lastBlockReason: String?
+    /// When `isBusy` was last set, so a Mission Control step that never returns can't block hovering for good.
+    private var busySince: Date?
 
     private init() {}
 
@@ -163,23 +171,49 @@ final class NotchSpaceSwitcher {
     }
 
     private func mouseMoved() {
-        guard panel?.isVisible != true || !isExpanded else { return }
+        if isBusy, let busySince, Date().timeIntervalSince(busySince) > 20 {
+            log.error("busy for over 20s — releasing")
+            isBusy = false
+        }
+        if panel?.isVisible == true && isExpanded {
+            // Open but nobody watching for the cursor to leave — resume, or it never closes.
+            if watchTimer == nil {
+                log.error("sheet open without leave watcher — restarting it")
+                startWatching()
+            }
+            return
+        }
         let point = NSEvent.mouseLocation
         guard let screen = screenWithTrigger(containing: point) else {
             suppressUntilLeave = false
+            lastBlockReason = nil
             openTask?.cancel()
             openTask = nil
             return
         }
-        guard !suppressUntilLeave, !isBusy, openTask == nil else { return }
+        guard openTask == nil else { return }
         // The notch is busy with face unlock or onboarding — don't cover it.
-        guard NotchOverlayController.shared.phase == .closed else { return }
+        // A sheet opened mid-slide would be carried off with the desktop being left.
+        let blocked: String? = suppressUntilLeave ? "suppressUntilLeave"
+            : isBusy ? "busy"
+            : SpaceToast.shared.isDesktopSliding ? "desktopSliding"
+            : NotchOverlayController.shared.isOccupyingNotch ? "faceUnlockOverlay(\(NotchOverlayController.shared.phase))"
+            : nil
+        if let blocked {
+            // Logged once per hover so a stuck state can be read back with `log show`.
+            if blocked != lastBlockReason {
+                log.notice("hover ignored: \(blocked, privacy: .public)")
+                lastBlockReason = blocked
+            }
+            return
+        }
+        lastBlockReason = nil
         // Short dwell so sweeping across the top of the screen doesn't pop the sheet.
         let task = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.openTask = nil
             guard self.screenWithTrigger(containing: NSEvent.mouseLocation) == screen,
-                  NotchOverlayController.shared.phase == .closed else { return }
+                  !NotchOverlayController.shared.isOccupyingNotch else { return }
             self.open(on: screen)
         }
         openTask = task
@@ -197,6 +231,17 @@ final class NotchSpaceSwitcher {
         reloadSpaces(on: screen)
         // Refresh the desktop you're on so its preview is current.
         Task { await SpaceSnapshotStore.shared.captureCurrentSpaces() }
+        // Right after a slide the WindowServer can still name the old desktop as current
+        // for a moment — read the list again shortly so "현재" lands on the right card.
+        for delay in [0.25, 0.7] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.isExpanded, self.draggingKey == nil, self.activeScreen == screen else { return }
+                let fresh = SpaceCatalog.spaces(for: screen)
+                guard fresh.map(\.id) == self.spaces.map(\.id),
+                      fresh.map(\.isCurrent) != self.spaces.map(\.isCurrent) else { return }
+                self.spaces = fresh
+            }
+        }
 
         pendingRemovalKey = nil
         let panel = self.panel ?? makePanel()
@@ -419,6 +464,11 @@ final class NotchSpaceSwitcher {
     }
 
     private func checkCursor() {
+        // A drag whose mouse-up never reached the card (e.g. released outside the panel).
+        if draggingKey != nil && NSEvent.pressedMouseButtons & 1 == 0 {
+            log.notice("drag ended without mouse-up — cancelling it")
+            endDrag()
+        }
         guard let screen = activeScreen, editingKey == nil, draggingKey == nil else {
             outsideSince = nil
             return

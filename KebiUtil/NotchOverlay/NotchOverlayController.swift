@@ -77,6 +77,11 @@ final class NotchOverlayController {
     private var onActivate: (() -> Void)?
 
     private let windowController = NotchWindowController()
+
+    /// True while face unlock or onboarding is actually showing in the notch. Checks the
+    /// window as well as `phase`, so a phase that failed to settle back to `.closed`
+    /// can't keep the desktop switcher and toast out of the notch forever.
+    var isOccupyingNotch: Bool { phase != .closed && windowController.isVisible }
     private var resolveTask: Task<Void, Never>?
     private var scanTimeoutTask: Task<Void, Never>?
 
