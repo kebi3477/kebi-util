@@ -7,12 +7,12 @@
 //  standalone script against the real files:
 //
 //      swiftc -O -o /tmp/liveness_selftest \
-//        Satchel/Liveness/LandmarkGeometry.swift \
-//        Satchel/Liveness/GeometryLiveness.swift \
-//        Satchel/Liveness/GlareCue.swift \
-//        Satchel/Liveness/LivenessCues.swift \
-//        Satchel/Liveness/LivenessScoring.swift \
-//        Satchel/Liveness/LivenessAnalyzer.swift \
+//        KebiUtil/Liveness/LandmarkGeometry.swift \
+//        KebiUtil/Liveness/GeometryLiveness.swift \
+//        KebiUtil/Liveness/GlareCue.swift \
+//        KebiUtil/Liveness/LivenessCues.swift \
+//        KebiUtil/Liveness/LivenessScoring.swift \
+//        KebiUtil/Liveness/LivenessAnalyzer.swift \
 //        tools/liveness_selftest.swift \
 //      && /tmp/liveness_selftest
 //

@@ -1,6 +1,6 @@
 //
 //  WindowSnapper.swift
-//  Satchel
+//  KebiUtil
 //
 //  Rectangle-style window tiling via global shortcuts. macOS tiles left/right natively,
 //  but not top/bottom — these fill that gap:
@@ -8,7 +8,7 @@
 //    ⌃⌥↑  top half       ⌃⌥↓  bottom half
 //    ⌃⌥↩  fill screen
 //  Hotkeys use Carbon's RegisterEventHotKey (no permission needed); moving another app's
-//  window uses Accessibility, which Satchel already holds for face unlock.
+//  window uses Accessibility, which KebiUtil already holds for face unlock.
 //
 
 import AppKit

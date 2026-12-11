@@ -1,7 +1,7 @@
 # Converting ArcFace to Core ML
 
 `convert_arcface.py` turns InsightFace's official `w600k_mbf` ArcFace weights
-(ONNX) into `Satchel/Models/ArcFace.mlpackage`, ready for `ArcFaceEmbedder.swift`
+(ONNX) into `KebiUtil/Models/ArcFace.mlpackage`, ready for `ArcFaceEmbedder.swift`
 to load. Run this yourself — it downloads ~2GB of Python tooling (torch,
 coremltools) and ~13MB of model weights from InsightFace's own hosting.
 
@@ -27,14 +27,14 @@ First run downloads the InsightFace `buffalo_s` model pack to
    that loads fine and returns plausible-looking garbage. If this check
    fails, the script exits with an error and **the model is not usable** —
    do not wire it in.
-3. Saves `Satchel/Models/ArcFace.mlpackage`.
+3. Saves `KebiUtil/Models/ArcFace.mlpackage`.
 
 Expect it to take a few minutes, mostly the one-time package installs.
 
 ## After it succeeds
 
-Add `Satchel/Models/ArcFace.mlpackage` to the Xcode project if it doesn't
-show up automatically (the `Satchel/` folder is a file-system-synchronized
+Add `KebiUtil/Models/ArcFace.mlpackage` to the Xcode project if it doesn't
+show up automatically (the `KebiUtil/` folder is a file-system-synchronized
 group, so it should auto-appear — if not, drag it into Xcode and make sure
 "Copy items if needed" + the `glance` target are checked).
 

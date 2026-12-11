@@ -14,12 +14,12 @@
 //  Build and run:
 //
 //      swiftc -O -o /tmp/glare_cue_probe \
-//        Satchel/Liveness/GlareCue.swift \
-//        Satchel/Liveness/GlareCueExtractor.swift \
-//        Satchel/Liveness/LivenessCues.swift \
-//        Satchel/Liveness/LivenessScoring.swift \
-//        Satchel/Liveness/LandmarkGeometry.swift \
-//        Satchel/Liveness/GeometryLiveness.swift \
+//        KebiUtil/Liveness/GlareCue.swift \
+//        KebiUtil/Liveness/GlareCueExtractor.swift \
+//        KebiUtil/Liveness/LivenessCues.swift \
+//        KebiUtil/Liveness/LivenessScoring.swift \
+//        KebiUtil/Liveness/LandmarkGeometry.swift \
+//        KebiUtil/Liveness/GeometryLiveness.swift \
 //        tools/glare_cue_probe.swift \
 //      && /tmp/glare_cue_probe path/to/live1.jpg path/to/screen1.jpg ...
 //

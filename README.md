@@ -1,4 +1,4 @@
-# Satchel
+# 케비 유틸리티 (kebi-util)
 
 맥 상단(노치·메뉴 막대)에 사는 개인용 유틸리티 모음이에요. [Glance](https://github.com/jonnyoo/glance)(MIT)를 포크해서 만들었어요.
 
@@ -22,12 +22,12 @@
 ## 빌드
 
 - macOS 15 이상, Xcode 26 이상
-- `Satchel.xcodeproj`를 열고 서명 Team을 본인 계정으로 바꾼 뒤 실행하세요.
+- `KebiUtil.xcodeproj`를 열고 서명 Team을 본인 계정으로 바꾼 뒤 실행하세요.
 
 ## 라이선스와 출처
 
 - MIT © Jonathan Zhou (Glance 원저작자). [LICENSE](LICENSE)
-- 서드파티 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), 효과음 출처는 [Satchel/Resources/Sounds/CREDITS.md](Satchel/Resources/Sounds/CREDITS.md)를 보세요.
+- 서드파티 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), 효과음 출처는 [KebiUtil/Resources/Sounds/CREDITS.md](KebiUtil/Resources/Sounds/CREDITS.md)를 보세요.
 
 ---
 
