@@ -268,19 +268,148 @@ enum SpaceCatalog {
     private static func removeInMissionControl(index: Int, expectedCount: Int) async {
         toggleMissionControl()
         var removed = false
-        for _ in 0..<25 {
-            try? await Task.sleep(for: .milliseconds(100))
-            let lists = spacesLists()
-            guard !lists.isEmpty else { continue }
+        if let lists = await waitForSpacesLists() {
             let list = lists.first { children(of: $0).count == expectedCount } ?? lists[0]
             let buttons = children(of: list)
             if index < buttons.count {
                 removed = AXUIElementPerformAction(buttons[index], "AXRemoveDesktop" as CFString) == .success
             }
-            break
         }
         try? await Task.sleep(for: .milliseconds(removed ? 500 : 100))
         if !spacesLists().isEmpty { toggleMissionControl() }
+    }
+
+    /// Mission Control can take a moment to come up (longer on a busy machine).
+    @MainActor
+    private static func waitForSpacesLists() async -> [AXUIElement]? {
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(100))
+            let lists = spacesLists()
+            if !lists.isEmpty { return lists }
+        }
+        return nil
+    }
+
+    // MARK: - Adding a desktop
+
+    /// Presses Mission Control's "add desktop" (+) button. The new desktop lands at the end.
+    @MainActor
+    static func addDesktop() async {
+        toggleMissionControl()
+        if await waitForSpacesLists() != nil {
+            try? await Task.sleep(for: .milliseconds(250))
+            if let add = addDesktopButton() {
+                AXUIElementPerformAction(add, kAXPressAction as CFString)
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+        }
+        if !spacesLists().isEmpty { toggleMissionControl() }
+    }
+
+    private static func addDesktopButton() -> AXUIElement? {
+        for bundleID in ["com.apple.WindowManager", "com.apple.dock"] {
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
+                if let button = findElement(in: AXUIElementCreateApplication(app.processIdentifier), depth: 0, where: {
+                    (attribute($0, kAXIdentifierAttribute) as? String) == "mc.spaces.add"
+                }) { return button }
+            }
+        }
+        return nil
+    }
+
+    private static func findElement(in element: AXUIElement, depth: Int, where match: (AXUIElement) -> Bool) -> AXUIElement? {
+        guard depth < 6 else { return nil }
+        for child in children(of: element) {
+            if match(child) { return child }
+            if let found = findElement(in: child, depth: depth + 1, where: match) { return found }
+        }
+        return nil
+    }
+
+    // MARK: - Reordering
+
+    /// Moves the space at `from` to position `to` by dragging its thumbnail in Mission
+    /// Control's Spaces bar — there is no API or accessibility action for reordering.
+    /// The cursor is borrowed for about a second and put back afterwards.
+    @MainActor
+    static func moveDesktop(from: Int, to: Int, on screen: NSScreen) async {
+        guard from != to else { return }
+        let expectedCount = spaces(for: screen).count
+        let origin = CGEvent(source: nil)?.location
+        let screenRect = cgRect(of: screen)
+
+        toggleMissionControl()
+        defer {
+            if let origin { CGWarpMouseCursorPosition(origin) }
+        }
+        guard let lists = await waitForSpacesLists() else { return }
+        try? await Task.sleep(for: .milliseconds(300))
+        let list = lists.first { frame(of: $0).map { screenRect.intersects($0) } ?? false }
+            ?? lists.first { children(of: $0).count == expectedCount } ?? lists[0]
+
+        // The bar only shows thumbnails while the cursor rests on it.
+        let mouse = MouseDriver()
+        mouse.post(.mouseMoved, CGPoint(x: screenRect.midX, y: screenRect.minY + 10))
+        try? await Task.sleep(for: .milliseconds(700))
+
+        let buttons = children(of: list)
+        guard buttons.count == expectedCount, from < buttons.count, to < buttons.count,
+              let start = thumbnailCenter(buttons[from], in: list),
+              let target = thumbnailCenter(buttons[to], in: list) else {
+            if !spacesLists().isEmpty { toggleMissionControl() }
+            return
+        }
+        // Drop just past the target's middle so it slides aside and the dragged one takes its slot.
+        let end = CGPoint(x: target.x + (to < from ? -50 : 50), y: target.y)
+
+        mouse.post(.mouseMoved, start)
+        try? await Task.sleep(for: .milliseconds(200))
+        mouse.post(.leftMouseDown, start)
+        try? await Task.sleep(for: .milliseconds(400))
+        let steps = 40
+        for step in 1...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            mouse.post(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+        mouse.post(.leftMouseUp, end)
+        try? await Task.sleep(for: .milliseconds(700))
+        if !spacesLists().isEmpty { toggleMissionControl() }
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// Where to grab a Spaces-bar thumbnail. Since macOS 27 the bar reports each
+    /// thumbnail's centre as its position (the frame then hangs below the bar);
+    /// earlier systems report a normal frame.
+    private static func thumbnailCenter(_ button: AXUIElement, in list: AXUIElement) -> CGPoint? {
+        guard let rect = frame(of: button), let listRect = frame(of: list) else { return nil }
+        if rect.maxY > listRect.maxY + 8 { return rect.origin }
+        return CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    /// `screen`'s frame in CoreGraphics global coordinates (top-left origin).
+    private static func cgRect(of screen: NSScreen) -> CGRect {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        return CGRect(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY,
+                      width: screen.frame.width, height: screen.frame.height)
+    }
+
+    /// Synthetic mouse events that look like a real mouse's: Mission Control ignores a
+    /// drag without click state and movement deltas.
+    private final class MouseDriver {
+        private let source = CGEventSource(stateID: .hidSystemState)
+        private var last = CGEvent(source: nil)?.location ?? .zero
+
+        func post(_ type: CGEventType, _ point: CGPoint) {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                      mouseCursorPosition: point, mouseButton: .left) else { return }
+            if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: 1) }
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(point.x - last.x))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(point.y - last.y))
+            last = point
+            event.post(tap: .cghidEventTap)
+        }
     }
 
     private static func toggleMissionControl() {

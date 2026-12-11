@@ -24,6 +24,7 @@ final class SpaceToast {
         static let windowWidth: CGFloat = 520
         static let shadowPadding: CGFloat = 24
         static let visibleSeconds: Double = 1.4
+        static let detectRetries = 4
     }
 
     // MARK: State read by the view
@@ -39,6 +40,7 @@ final class SpaceToast {
     private var panel: NSPanel?
     private var observer: NSObjectProtocol?
     private var hideTask: DispatchWorkItem?
+    private var retryTask: DispatchWorkItem?
     private var orderOutTask: DispatchWorkItem?
     /// Last current space per display, so only the display that changed shows a toast.
     private var lastSpaceByDisplay: [String: Int] = [:]
@@ -67,6 +69,7 @@ final class SpaceToast {
     private func stop() {
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         observer = nil
+        retryTask?.cancel()
         dismiss()
     }
 
@@ -78,19 +81,36 @@ final class SpaceToast {
         }
     }
 
-    private func spaceDidChange() {
-        // Find the display whose desktop actually changed (falls back to the one under the cursor).
-        var changed: (NSScreen, DesktopSpace, [DesktopSpace])?
+    private func spaceDidChange(attempt: Int = 0) {
+        // Find the display whose desktop actually changed.
+        var changed: (NSScreen, DesktopSpace)?
         for screen in NSScreen.screens {
             let spaces = SpaceCatalog.spaces(for: screen)
             guard let key = SpaceCatalog.displayUUID(for: screen),
                   let current = spaces.first(where: \.isCurrent) else { continue }
             if lastSpaceByDisplay[key] != current.id, changed == nil {
-                changed = (screen, current, spaces)
+                changed = (screen, current)
             }
             lastSpaceByDisplay[key] = current.id
         }
-        guard let (screen, space, _) = changed else { return }
+        if changed == nil {
+            // The notification can arrive before the WindowServer reports the new current
+            // space — look again shortly before giving up.
+            if attempt < Layout.detectRetries {
+                retryTask?.cancel()
+                let task = DispatchWorkItem { [weak self] in self?.spaceDidChange(attempt: attempt + 1) }
+                retryTask = task
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: task)
+                return
+            }
+            // Still nothing: name the desktop of the display under the cursor.
+            let mouse = NSEvent.mouseLocation
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main,
+                  let current = SpaceCatalog.spaces(for: screen).first(where: \.isCurrent) else { return }
+            changed = (screen, current)
+        }
+        retryTask?.cancel()
+        guard let (screen, space) = changed else { return }
 
         // Stay out of the way of the switcher sheet, desktop removal, and face unlock.
         let switcher = NotchSpaceSwitcher.shared

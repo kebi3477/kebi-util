@@ -7,8 +7,13 @@
 //  gave it, and the apps open there. Click one to move to that desktop; move the mouse
 //  away and the sheet folds back into the notch.
 //
-//  Hover is detected with global/local mouse-moved monitors (no permission needed).
-//  While open, a short timer watches the cursor so the sheet closes once it leaves.
+//  Hover is detected with global/local mouse-moved monitors (no permission needed),
+//  backed by a light cursor poll: monitors miss moves now and then, and a cursor
+//  pinned against the top edge sends none. While open, a short timer watches the
+//  cursor so the sheet closes once it leaves.
+//
+//  Long-press a card and drag it to reorder desktops; the "+" card adds one. Both are
+//  carried out in Mission Control (see SpaceCatalog), after the sheet is gone.
 //
 
 import AppKit
@@ -56,8 +61,23 @@ final class NotchSpaceSwitcher {
     }
     /// The desktop whose × was pressed and is waiting for "삭제" to be confirmed.
     var pendingRemovalKey: String?
-    /// True while a desktop is being removed; hovering the notch is ignored meanwhile.
+    /// True while a desktop is being added, moved or removed; hovering the notch is ignored meanwhile.
     private(set) var isBusy = false
+    /// The card being dragged to a new position, and the slot it would drop into.
+    private(set) var draggingKey: String?
+    private(set) var dropIndex: Int?
+    /// Cursor position in the grid while dragging, and where on the card it grabbed.
+    private(set) var dragPoint: CGPoint = .zero
+    private(set) var dragGrabOffset: CGSize = .zero
+    /// Cards in the order shown: Mission Control order, or the live order while dragging.
+    var displayedSpaces: [DesktopSpace] {
+        guard let key = draggingKey, let dropIndex,
+              let from = spaces.firstIndex(where: { $0.key == key }) else { return spaces }
+        var order = spaces
+        let moved = order.remove(at: from)
+        order.insert(moved, at: min(dropIndex, order.count))
+        return order
+    }
 
     // MARK: Private
 
@@ -65,6 +85,7 @@ final class NotchSpaceSwitcher {
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var watchTimer: Timer?
+    private var pollTimer: Timer?
     private var openTask: DispatchWorkItem?
     private var closeTask: DispatchWorkItem?
     private var activeScreen: NSScreen?
@@ -104,6 +125,11 @@ final class NotchSpaceSwitcher {
             Task { @MainActor in NotchSpaceSwitcher.shared.mouseMoved() }
             return event
         }
+        let poll = Timer(timeInterval: 0.1, repeats: true) { _ in
+            Task { @MainActor in NotchSpaceSwitcher.shared.mouseMoved() }
+        }
+        RunLoop.main.add(poll, forMode: .common)
+        pollTimer = poll
     }
 
     private func stopMonitoring() {
@@ -111,6 +137,8 @@ final class NotchSpaceSwitcher {
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         globalMonitor = nil
         localMonitor = nil
+        pollTimer?.invalidate()
+        pollTimer = nil
         openTask?.cancel()
         openTask = nil
     }
@@ -200,6 +228,7 @@ final class NotchSpaceSwitcher {
     func close(animated: Bool = true) {
         stopWatching()
         editingKey = nil
+        endDrag()
         guard let panel, panel.isVisible else {
             isExpanded = false
             return
@@ -251,12 +280,86 @@ final class NotchSpaceSwitcher {
     private func hideImmediately() {
         stopWatching()
         editingKey = nil
+        endDrag()
         pendingRemovalKey = nil
         closeTask?.cancel()
         panel?.alphaValue = 0
         panel?.orderOut(nil)
         isExpanded = false
         suppressUntilLeave = true
+    }
+
+    /// Adds a desktop at the end (Mission Control's "+").
+    func addDesktop() {
+        guard !isBusy else { return }
+        hideImmediately()
+        isBusy = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            await SpaceCatalog.addDesktop()
+            self.isBusy = false
+        }
+    }
+
+    // MARK: - Drag to reorder
+
+    func beginDrag(_ space: DesktopSpace, at point: CGPoint) {
+        guard !isBusy, editingKey == nil, let index = spaces.firstIndex(where: { $0.key == space.key }) else { return }
+        pendingRemovalKey = nil
+        let slot = slotCenter(index)
+        dragGrabOffset = CGSize(width: point.x - slot.x, height: point.y - slot.y)
+        dragPoint = point
+        draggingKey = space.key
+        dropIndex = index
+        if GlanceSettings.shared.hapticFeedbackEnabled {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        }
+    }
+
+    /// `point` is in the grid's coordinate space.
+    func updateDrag(to point: CGPoint) {
+        guard draggingKey != nil else { return }
+        dragPoint = point
+        // Decide the slot by the card's centre, not the cursor, so it feels anchored to the card.
+        let point = CGPoint(x: point.x - dragGrabOffset.width, y: point.y - dragGrabOffset.height)
+        let column = min(max(Int((point.x / (cardWidth + Layout.spacing)).rounded(.down)), 0), columns - 1)
+        let row = max(Int((point.y / (cardHeight + Layout.spacing)).rounded(.down)), 0)
+        let index = min(row * columns + column, spaces.count - 1)
+        if index != dropIndex {
+            if GlanceSettings.shared.hapticFeedbackEnabled {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dropIndex = index }
+        }
+    }
+
+    /// Centre of grid slot `index`, in the grid's coordinate space.
+    func slotCenter(_ index: Int) -> CGPoint {
+        let column = index % max(columns, 1)
+        let row = index / max(columns, 1)
+        return CGPoint(x: CGFloat(column) * (cardWidth + Layout.spacing) + cardWidth / 2,
+                       y: CGFloat(row) * (cardHeight + Layout.spacing) + cardHeight / 2)
+    }
+
+    func finishDrag() {
+        guard let key = draggingKey, let to = dropIndex,
+              let from = spaces.firstIndex(where: { $0.key == key }), from != to,
+              let screen = activeScreen, !isBusy else {
+            endDrag()
+            return
+        }
+        hideImmediately()
+        isBusy = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            await SpaceCatalog.moveDesktop(from: from, to: to, on: screen)
+            self.isBusy = false
+        }
+    }
+
+    private func endDrag() {
+        draggingKey = nil
+        dropIndex = nil
     }
 
     func rename(_ space: DesktopSpace, to name: String) {
@@ -275,7 +378,8 @@ final class NotchSpaceSwitcher {
         let bannerHeight = hasScreenCapture ? 0 : Layout.bannerHeight
         let aspect = screen.frame.height / max(screen.frame.width, 1)
 
-        let count = max(spaces.count, 1)
+        // One extra slot for the "+" (add desktop) card.
+        let count = spaces.count + 1
         let available = min(screen.visibleFrame.width - 60, Layout.maxWidth) - Layout.sidePadding * 2
         // Prefer one row; shrink cards down to the minimum before wrapping.
         let oneRowWidth = (available - Layout.spacing * CGFloat(count - 1)) / CGFloat(count)
@@ -315,7 +419,7 @@ final class NotchSpaceSwitcher {
     }
 
     private func checkCursor() {
-        guard let screen = activeScreen, editingKey == nil else {
+        guard let screen = activeScreen, editingKey == nil, draggingKey == nil else {
             outsideSince = nil
             return
         }

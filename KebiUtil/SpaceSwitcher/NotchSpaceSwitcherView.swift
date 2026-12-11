@@ -4,6 +4,8 @@
 //
 //  The sheet that grows out of the notch: one card per desktop with its last-seen
 //  preview, its name (editable via the pencil) and the icons of the apps open there.
+//  Press and hold a card to pick it up and drag it to a new position; the last card
+//  adds a desktop.
 //
 
 import SwiftUI
@@ -53,10 +55,14 @@ struct NotchSpaceSwitcherView: View {
                 ),
                 spacing: Layout.spacing
             ) {
-                ForEach(switcher.spaces) { space in
+                ForEach(switcher.displayedSpaces) { space in
                     SpaceCard(switcher: switcher, store: store, space: space)
+                        .zIndex(switcher.draggingKey == space.key ? 1 : 0)
                 }
+                AddDesktopCard(switcher: switcher)
+                    .opacity(switcher.draggingKey == nil ? 1 : 0.3)
             }
+            .coordinateSpace(name: SpaceCard.gridSpace)
             Spacer(minLength: 0)
         }
         .frame(width: switcher.openSize.width, height: switcher.openSize.height, alignment: .top)
@@ -90,11 +96,60 @@ private struct SpaceCard: View {
 
     @State private var hovering = false
     @State private var draft = ""
+    /// Press tracking for click vs. hold-to-drag on the preview.
+    @State private var holdTask: DispatchWorkItem?
+    @State private var pressLocation: CGPoint = .zero
+    @State private var pressMoved = false
+    static let gridSpace = "spaceGrid"
+    private static let holdDuration = 0.3
     @FocusState private var fieldFocused: Bool
     typealias Layout = NotchSpaceSwitcher.Layout
 
     private var isEditing: Bool { switcher.editingKey == space.key }
     private var isConfirmingRemoval: Bool { switcher.pendingRemovalKey == space.key }
+    private var isDragging: Bool { switcher.draggingKey == space.key }
+
+    /// Keeps the lifted card under the cursor while the grid reflows beneath it.
+    private var dragOffset: CGSize {
+        guard isDragging, let index = switcher.dropIndex else { return .zero }
+        let slot = switcher.slotCenter(index)
+        return CGSize(width: switcher.dragPoint.x - switcher.dragGrabOffset.width - slot.x,
+                      height: switcher.dragPoint.y - switcher.dragGrabOffset.height - slot.y)
+    }
+
+    /// A click selects; holding still for a moment picks the card up to drag.
+    private var pressGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.gridSpace))
+            .onChanged { value in
+                if isDragging {
+                    switcher.updateDrag(to: value.location)
+                    return
+                }
+                pressLocation = value.location
+                if holdTask == nil && !pressMoved {
+                    let task = DispatchWorkItem {
+                        guard !pressMoved, !isConfirmingRemoval else { return }
+                        switcher.beginDrag(space, at: pressLocation)
+                    }
+                    holdTask = task
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdDuration, execute: task)
+                }
+                if hypot(value.translation.width, value.translation.height) > 6 {
+                    pressMoved = true
+                    holdTask?.cancel()
+                }
+            }
+            .onEnded { _ in
+                holdTask?.cancel()
+                holdTask = nil
+                if isDragging {
+                    switcher.finishDrag()
+                } else if !pressMoved && !isConfirmingRemoval {
+                    switcher.select(space)
+                }
+                pressMoved = false
+            }
+    }
 
     /// Second step after ×, since removing closes every window on the desktop.
     private var removalConfirmation: some View {
@@ -150,11 +205,14 @@ private struct SpaceCard: View {
                             .padding(6)
                     }
                 }
+                // Before the overlays below, so the × and the confirmation buttons stay clickable.
+                .contentShape(Rectangle())
+                .gesture(pressGesture)
                 .overlay {
                     if isConfirmingRemoval { removalConfirmation }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if hovering && !isConfirmingRemoval && !isEditing && switcher.canRemove(space) {
+                    if hovering && !isConfirmingRemoval && !isEditing && switcher.draggingKey == nil && switcher.canRemove(space) {
                         Button {
                             switcher.pendingRemovalKey = space.key
                         } label: {
@@ -170,10 +228,6 @@ private struct SpaceCard: View {
                         .help("이 데스크탑의 창을 모두 닫고 데스크탑 삭제")
                     }
                 }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if !isConfirmingRemoval { switcher.select(space) }
-                }
 
             label
                 .padding(.horizontal, 2)
@@ -182,16 +236,23 @@ private struct SpaceCard: View {
         .frame(width: switcher.cardWidth, height: switcher.cardHeight, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(hovering && !isEditing ? 0.1 : 0))
+                .fill(Color.white.opacity(isDragging ? 0.14 : (showsHover ? 0.1 : 0)))
+                .shadow(color: .black.opacity(isDragging ? 0.6 : 0), radius: 14, y: 6)
         )
-        .scaleEffect(hovering && !isEditing ? 1.03 : 1)
+        .scaleEffect(isDragging ? 1.07 : (showsHover ? 1.03 : 1))
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
+        .animation(.spring(response: 0.25, dampingFraction: 0.75), value: isDragging)
+        .offset(dragOffset)
+        // The lifted card tracks the cursor exactly; only the others glide into place.
+        .transaction { if isDragging { $0.animation = nil } }
         .onHover { hovering = $0 }
     }
 
+    private var showsHover: Bool { hovering && !isEditing && switcher.draggingKey == nil }
+
     private var borderColor: Color {
         if space.isCurrent { return .accentColor }
-        return .white.opacity(hovering ? 0.5 : 0.08)
+        return .white.opacity(showsHover || isDragging ? 0.5 : 0.08)
     }
 
     @ViewBuilder
@@ -223,7 +284,7 @@ private struct SpaceCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture { switcher.select(space) }
                 Spacer(minLength: 0)
-                if hovering {
+                if showsHover {
                     Button {
                         switcher.editingKey = space.key
                     } label: {
@@ -279,5 +340,38 @@ private struct SpaceCard: View {
                     .foregroundStyle(.white.opacity(0.35))
             }
         }
+    }
+}
+
+/// Last card in the grid: adds a desktop at the end, like Mission Control's "+".
+private struct AddDesktopCard: View {
+    let switcher: NotchSpaceSwitcher
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.white.opacity(hovering ? 0.1 : 0.04))
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.white.opacity(hovering ? 0.5 : 0.2), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.white.opacity(hovering ? 0.9 : 0.5))
+            }
+            .frame(width: switcher.cardWidth - 8, height: switcher.previewHeight)
+            Text("데스크탑 추가")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(hovering ? 0.9 : 0.55))
+                .padding(.horizontal, 2)
+        }
+        .padding(4)
+        .frame(width: switcher.cardWidth, height: switcher.cardHeight, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .scaleEffect(hovering ? 1.03 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
+        .onHover { hovering = $0 }
+        .onTapGesture { switcher.addDesktop() }
+        .help("Mission Control에 새 데스크탑 추가")
     }
 }
