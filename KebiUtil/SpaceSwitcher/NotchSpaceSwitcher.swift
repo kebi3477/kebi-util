@@ -85,6 +85,7 @@ final class NotchSpaceSwitcher {
             SpaceSnapshotStore.shared.stopObserving()
             close(animated: false)
         }
+        SpaceToast.shared.applySettings()
     }
 
     static func requestScreenCaptureAccess() {
@@ -161,6 +162,7 @@ final class NotchSpaceSwitcher {
 
     private func open(on screen: NSScreen) {
         closeTask?.cancel()
+        SpaceToast.shared.dismiss()
         activeScreen = screen
         editingKey = nil
         hasScreenCapture = CGPreflightScreenCaptureAccess()

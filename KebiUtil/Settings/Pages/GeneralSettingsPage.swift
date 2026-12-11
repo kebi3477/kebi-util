@@ -241,6 +241,12 @@ struct GeneralSettingsPage: View {
                     SettingsRowContent(title: "노치에 마우스를 올리면 데스크탑 목록 보기") {
                         GlanceToggle(isOn: $settings.notchSwitcherEnabled)
                     }
+                    if settings.notchSwitcherEnabled {
+                        SettingsGroupDivider()
+                        SettingsRowContent(title: "데스크탑이 바뀌면 노치에 이름 표시") {
+                            GlanceToggle(isOn: $settings.spaceToastEnabled)
+                        }
+                    }
                     if settings.notchSwitcherEnabled && !screenCaptureGranted {
                         SettingsGroupDivider()
                         SettingsActionRowContent(
@@ -259,6 +265,9 @@ struct GeneralSettingsPage: View {
             }
             .onChange(of: settings.notchSwitcherEnabled) { _, _ in
                 NotchSpaceSwitcher.shared.applySettings()
+            }
+            .onChange(of: settings.spaceToastEnabled) { _, _ in
+                SpaceToast.shared.applySettings()
             }
             .onAppear { screenCaptureGranted = CGPreflightScreenCaptureAccess() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

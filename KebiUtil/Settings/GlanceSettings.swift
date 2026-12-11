@@ -119,6 +119,7 @@ final class GlanceSettings {
         static let menuBarCollapseEnabled = "GlanceSettings.menuBarCollapseEnabled"
         static let windowSnapEnabled = "GlanceSettings.windowSnapEnabled"
         static let notchSwitcherEnabled = "GlanceSettings.notchSwitcherEnabled"
+        static let spaceToastEnabled = "GlanceSettings.spaceToastEnabled"
         static let menuBarAutoCollapseSeconds = "GlanceSettings.menuBarAutoCollapseSeconds"
         static let soundVolume = "GlanceSettings.soundVolume"
         static let showsInMenuBar = "GlanceSettings.showsInMenuBar"
@@ -234,6 +235,10 @@ final class GlanceSettings {
     /// Hovering the notch drops down the desktops (Spaces) with previews (see NotchSpaceSwitcher).
     var notchSwitcherEnabled: Bool {
         didSet { defaults.set(notchSwitcherEnabled, forKey: Key.notchSwitcherEnabled) }
+    }
+    /// Brief name toast at the notch whenever the desktop changes (see SpaceToast).
+    var spaceToastEnabled: Bool {
+        didSet { defaults.set(spaceToastEnabled, forKey: Key.spaceToastEnabled) }
     }
     /// Seconds after expanding before the bar folds itself again; 0 = never.
     var menuBarAutoCollapseSeconds: Int {
@@ -366,6 +371,7 @@ final class GlanceSettings {
         menuBarCollapseEnabled = defaults.object(forKey: Key.menuBarCollapseEnabled) as? Bool ?? true
         windowSnapEnabled = defaults.object(forKey: Key.windowSnapEnabled) as? Bool ?? true
         notchSwitcherEnabled = defaults.object(forKey: Key.notchSwitcherEnabled) as? Bool ?? true
+        spaceToastEnabled = defaults.object(forKey: Key.spaceToastEnabled) as? Bool ?? true
         menuBarAutoCollapseSeconds = defaults.object(forKey: Key.menuBarAutoCollapseSeconds) as? Int ?? 10
         soundVolume = (defaults.object(forKey: Key.soundVolume) as? Int)
             .map { min(max($0, Self.soundVolumeRange.lowerBound), Self.soundVolumeRange.upperBound) } ?? 6
