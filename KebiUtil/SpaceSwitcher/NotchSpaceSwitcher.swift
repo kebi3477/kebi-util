@@ -244,12 +244,23 @@ final class NotchSpaceSwitcher {
         }
 
         pendingRemovalKey = nil
-        let panel = self.panel ?? makePanel()
-        panel.alphaValue = 1
         let size = CGSize(width: openSize.width + Layout.shadowPadding * 2, height: openSize.height + Layout.shadowPadding)
-        panel.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
-                              width: size.width, height: size.height), display: false)
+        let frame = CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
+                           width: size.width, height: size.height)
+        var panel = self.panel ?? makePanel()
+        panel.alphaValue = 1
+        panel.setFrame(frame, display: false)
         panel.orderFrontRegardless()
+        // The window can end up pinned to a single desktop (seen after desktop slides and
+        // Mission Control trips), and then only opens there. Start over with a fresh one.
+        if !panel.isOnActiveSpace {
+            log.error("sheet window stuck on another desktop — recreating it")
+            panel.orderOut(nil)
+            self.panel = nil
+            panel = makePanel()
+            panel.setFrame(frame, display: false)
+            panel.orderFrontRegardless()
+        }
 
         if GlanceSettings.shared.hapticFeedbackEnabled {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)

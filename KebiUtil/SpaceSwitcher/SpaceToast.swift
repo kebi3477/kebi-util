@@ -164,6 +164,7 @@ final class SpaceToast {
                 if Task.isCancelled { return }
             }
             guard let self, !Task.isCancelled else { return }
+            self.ensureOnActiveSpace()
             let wasVisible = self.isVisible
             withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
                 self.title = newTitle
@@ -176,6 +177,18 @@ final class SpaceToast {
             self.hideTask = task
             DispatchQueue.main.asyncAfter(deadline: .now() + Layout.visibleSeconds, execute: task)
         }
+    }
+
+    /// The always-up window can end up pinned to one desktop; then it only shows there.
+    /// Replace it with a fresh one, in the same place.
+    private func ensureOnActiveSpace() {
+        guard let old = panel, old.isVisible, !old.isOnActiveSpace else { return }
+        let frame = old.frame
+        old.orderOut(nil)
+        panel = nil
+        let fresh = makePanel()
+        fresh.setFrame(frame, display: false)
+        fresh.orderFrontRegardless()
     }
 
     /// True while a desktop slide is carrying the (always-up) toast window off its place.
