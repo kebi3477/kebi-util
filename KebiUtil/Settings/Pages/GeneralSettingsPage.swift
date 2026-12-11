@@ -236,29 +236,29 @@ struct GeneralSettingsPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SettingsSectionTitle(text: "노치 창 전환")
+                SettingsSectionTitle(text: "노치 데스크탑 전환")
                 SettingsGroup {
-                    SettingsRowContent(title: "노치에 마우스를 올리면 창 목록 보기") {
+                    SettingsRowContent(title: "노치에 마우스를 올리면 데스크탑 목록 보기") {
                         GlanceToggle(isOn: $settings.notchSwitcherEnabled)
                     }
                     if settings.notchSwitcherEnabled && !screenCaptureGranted {
                         SettingsGroupDivider()
                         SettingsActionRowContent(
                             title: "화면 기록 권한",
-                            subtitle: "창 이름과 미리보기를 보려면 필요해요",
+                            subtitle: "데스크탑 미리보기를 보려면 필요해요",
                             buttonTitle: "권한 켜기"
                         ) {
-                            NotchWindowSwitcher.requestScreenCaptureAccess()
+                            NotchSpaceSwitcher.requestScreenCaptureAccess()
                         }
                     }
                 }
-                Text("화면 위 가운데 노치에 마우스를 올리면 열린 창이 이름과 미리보기와 함께 펼쳐져요. 누르면 그 창으로 이동해요. 노치가 없는 화면에서는 화면 맨 위 가운데에 올리면 돼요.")
+                Text("화면 위 가운데 노치에 마우스를 올리면 데스크탑이 이름, 미리보기, 열린 앱과 함께 펼쳐지고, 누르면 그 데스크탑으로 이동해요. 연필 버튼으로 이름을 지을 수 있어요. 미리보기는 그 데스크탑에 마지막으로 있었을 때의 화면이에요. 노치가 없는 화면에서는 화면 맨 위 가운데에 올리면 돼요.")
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsMetrics.textSecondary)
                     .padding(.horizontal, 4)
             }
             .onChange(of: settings.notchSwitcherEnabled) { _, _ in
-                NotchWindowSwitcher.shared.applySettings()
+                NotchSpaceSwitcher.shared.applySettings()
             }
             .onAppear { screenCaptureGranted = CGPreflightScreenCaptureAccess() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

@@ -231,7 +231,7 @@ final class GlanceSettings {
     var windowSnapEnabled: Bool {
         didSet { defaults.set(windowSnapEnabled, forKey: Key.windowSnapEnabled) }
     }
-    /// Hovering the notch drops down a list of open windows with previews (see NotchWindowSwitcher).
+    /// Hovering the notch drops down the desktops (Spaces) with previews (see NotchSpaceSwitcher).
     var notchSwitcherEnabled: Bool {
         didSet { defaults.set(notchSwitcherEnabled, forKey: Key.notchSwitcherEnabled) }
     }

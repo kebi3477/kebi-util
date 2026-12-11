@@ -1,10 +1,11 @@
 //
-//  NotchWindowSwitcher.swift
+//  NotchSpaceSwitcher.swift
 //  KebiUtil
 //
 //  Hover the notch (or the top-center edge on displays without one) and a black sheet
-//  drops out of it listing open windows with their titles and live previews. Clicking a
-//  card jumps to that window; moving the mouse away folds the sheet back into the notch.
+//  drops out of it showing that display's desktops (Spaces): a preview, the name you
+//  gave it, and the apps open there. Click one to move to that desktop; move the mouse
+//  away and the sheet folds back into the notch.
 //
 //  Hover is detected with global/local mouse-moved monitors (no permission needed).
 //  While open, a short timer watches the cursor so the sheet closes once it leaves.
@@ -15,43 +16,44 @@ import SwiftUI
 
 @MainActor
 @Observable
-final class NotchWindowSwitcher {
-    static let shared = NotchWindowSwitcher()
+final class NotchSpaceSwitcher {
+    static let shared = NotchSpaceSwitcher()
 
     // MARK: Layout — EDIT HERE
 
     enum Layout {
-        static let cardWidth: CGFloat = 208
-        static let thumbHeight: CGFloat = 124
-        static let labelHeight: CGFloat = 40
-        static var cardHeight: CGFloat { thumbHeight + labelHeight }
+        static let maxCardWidth: CGFloat = 230
+        static let minCardWidth: CGFloat = 160
+        static let labelHeight: CGFloat = 46
         static let spacing: CGFloat = 12
         static let sidePadding: CGFloat = 20
         static let topGap: CGFloat = 10
-        static let bottomPadding: CGFloat = 18
+        static let bottomPadding: CGFloat = 16
         static let bannerHeight: CGFloat = 34
-        static let maxVisibleRows = 3
-        static let maxWidth: CGFloat = 1180
-        static let emptySize = CGSize(width: 300, height: 56)
+        static let maxWidth: CGFloat = 1500
         static let shadowPadding: CGFloat = 30
         static let topRadius: CGFloat = 14
         static let bottomRadius: CGFloat = 26
-        /// Hover band height on displays without a notch.
+        /// Hover band on displays without a notch.
         static let edgeTriggerHeight: CGFloat = 3
         static let edgeTriggerWidth: CGFloat = 260
     }
 
     // MARK: State read by the view
 
-    private(set) var windows: [SwitcherWindow] = []
-    private(set) var thumbnails: [CGWindowID: CGImage] = [:]
+    private(set) var spaces: [DesktopSpace] = []
     private(set) var icons: [pid_t: NSImage] = [:]
     private(set) var isExpanded = false
     private(set) var hasScreenCapture = false
     private(set) var closedSize = CGSize(width: 200, height: 32)
     private(set) var openSize = CGSize(width: 300, height: 200)
     private(set) var columns = 1
-    private(set) var needsScroll = false
+    private(set) var cardWidth: CGFloat = Layout.maxCardWidth
+    private(set) var previewHeight: CGFloat = 140
+    /// While a name is being edited the sheet stays open and takes keyboard focus.
+    var editingKey: String? {
+        didSet { if editingKey != nil { panel?.makeKey() } }
+    }
 
     // MARK: Private
 
@@ -61,7 +63,6 @@ final class NotchWindowSwitcher {
     private var watchTimer: Timer?
     private var openTask: DispatchWorkItem?
     private var closeTask: DispatchWorkItem?
-    private var thumbnailTask: Task<Void, Never>?
     private var activeScreen: NSScreen?
     private var outsideSince: Date?
     /// Set when the sheet closes, so the cursor still resting on the notch doesn't reopen it at once.
@@ -74,8 +75,10 @@ final class NotchWindowSwitcher {
     func applySettings() {
         if GlanceSettings.shared.notchSwitcherEnabled {
             startMonitoring()
+            SpaceSnapshotStore.shared.startObserving()
         } else {
             stopMonitoring()
+            SpaceSnapshotStore.shared.stopObserving()
             close(animated: false)
         }
     }
@@ -90,10 +93,10 @@ final class NotchWindowSwitcher {
     private func startMonitoring() {
         guard globalMonitor == nil else { return }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { _ in
-            Task { @MainActor in NotchWindowSwitcher.shared.mouseMoved() }
+            Task { @MainActor in NotchSpaceSwitcher.shared.mouseMoved() }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
-            Task { @MainActor in NotchWindowSwitcher.shared.mouseMoved() }
+            Task { @MainActor in NotchSpaceSwitcher.shared.mouseMoved() }
             return event
         }
     }
@@ -104,6 +107,7 @@ final class NotchWindowSwitcher {
         globalMonitor = nil
         localMonitor = nil
         openTask?.cancel()
+        openTask = nil
     }
 
     // MARK: - Hover detection
@@ -154,16 +158,11 @@ final class NotchWindowSwitcher {
     private func open(on screen: NSScreen) {
         closeTask?.cancel()
         activeScreen = screen
+        editingKey = nil
         hasScreenCapture = CGPreflightScreenCaptureAccess()
-        windows = WindowCatalog.currentWindows()
-        var newIcons: [pid_t: NSImage] = [:]
-        for window in windows where newIcons[window.pid] == nil {
-            newIcons[window.pid] = icons[window.pid] ?? WindowCatalog.icon(for: window.pid)
-        }
-        icons = newIcons
-        // Keep cached previews so the sheet isn't blank while fresh ones are captured.
-        thumbnails = thumbnails.filter { id, _ in windows.contains { $0.id == id } }
-        computeLayout(for: screen)
+        reloadSpaces(on: screen)
+        // Refresh the desktop you're on so its preview is current.
+        Task { await SpaceSnapshotStore.shared.captureCurrentSpaces() }
 
         let panel = self.panel ?? makePanel()
         let size = CGSize(width: openSize.width + Layout.shadowPadding * 2, height: openSize.height + Layout.shadowPadding)
@@ -178,17 +177,26 @@ final class NotchWindowSwitcher {
             withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { self.isExpanded = true }
         }
         startWatching()
-        refreshThumbnails()
+    }
+
+    private func reloadSpaces(on screen: NSScreen) {
+        spaces = SpaceCatalog.spaces(for: screen)
+        var newIcons: [pid_t: NSImage] = [:]
+        for pid in Set(spaces.flatMap(\.appPIDs)) {
+            newIcons[pid] = icons[pid] ?? NSRunningApplication(processIdentifier: pid)?.icon
+        }
+        icons = newIcons
+        computeLayout(for: screen)
     }
 
     func close(animated: Bool = true) {
         stopWatching()
-        thumbnailTask?.cancel()
+        editingKey = nil
         guard let panel, panel.isVisible else {
             isExpanded = false
             return
         }
-        if NotchWindowSwitcher.isCursorOnAnyTrigger() { suppressUntilLeave = true }
+        if screenWithTrigger(containing: NSEvent.mouseLocation) != nil { suppressUntilLeave = true }
         guard animated else {
             isExpanded = false
             panel.orderOut(nil)
@@ -203,65 +211,49 @@ final class NotchWindowSwitcher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: task)
     }
 
-    func select(_ window: SwitcherWindow) {
+    func select(_ space: DesktopSpace) {
+        let all = spaces
         close(animated: false)
         suppressUntilLeave = true
-        WindowCatalog.focus(window)
+        SpaceCatalog.switchTo(space, in: all)
     }
 
-    private static func isCursorOnAnyTrigger() -> Bool {
-        shared.screenWithTrigger(containing: NSEvent.mouseLocation) != nil
+    func rename(_ space: DesktopSpace, to name: String) {
+        SpaceSnapshotStore.shared.setName(name, for: space)
+        editingKey = nil
     }
 
     // MARK: - Layout
 
+    var headerHeight: CGFloat { max(closedSize.height, 6) + Layout.topGap }
+    var cardHeight: CGFloat { previewHeight + Layout.labelHeight }
+
     private func computeLayout(for screen: NSScreen) {
         let notch = NotchGeometry.forScreen(screen)
         closedSize = notch.isPhysicalNotch ? notch.closedSize : CGSize(width: Layout.edgeTriggerWidth, height: 0)
-        let headerHeight = max(notch.isPhysicalNotch ? notch.closedSize.height : 0, 6) + Layout.topGap
         let bannerHeight = hasScreenCapture ? 0 : Layout.bannerHeight
+        let aspect = screen.frame.height / max(screen.frame.width, 1)
 
-        guard !windows.isEmpty else {
-            columns = 1
-            needsScroll = false
-            openSize = CGSize(
-                width: max(Layout.emptySize.width, closedSize.width + 40),
-                height: headerHeight + Layout.emptySize.height + bannerHeight
-            )
-            return
+        let count = max(spaces.count, 1)
+        let available = min(screen.visibleFrame.width - 60, Layout.maxWidth) - Layout.sidePadding * 2
+        // Prefer one row; shrink cards down to the minimum before wrapping.
+        let oneRowWidth = (available - Layout.spacing * CGFloat(count - 1)) / CGFloat(count)
+        if oneRowWidth >= Layout.minCardWidth {
+            columns = count
+            cardWidth = min(Layout.maxCardWidth, oneRowWidth.rounded(.down))
+        } else {
+            cardWidth = Layout.minCardWidth
+            columns = max(1, Int((available + Layout.spacing) / (cardWidth + Layout.spacing)))
         }
+        previewHeight = ((cardWidth - 8) * aspect).rounded()
+        let rows = Int((Double(count) / Double(columns)).rounded(.up))
 
-        let available = min(screen.visibleFrame.width - 80, Layout.maxWidth) - Layout.sidePadding * 2
-        let maxColumns = max(1, Int((available + Layout.spacing) / (Layout.cardWidth + Layout.spacing)))
-        columns = min(windows.count, maxColumns)
-        let rows = Int((Double(windows.count) / Double(columns)).rounded(.up))
-        let visibleRows = min(rows, Layout.maxVisibleRows)
-        needsScroll = rows > Layout.maxVisibleRows
-
-        let gridWidth = CGFloat(columns) * Layout.cardWidth + CGFloat(columns - 1) * Layout.spacing
-        var gridHeight = CGFloat(visibleRows) * Layout.cardHeight + CGFloat(visibleRows - 1) * Layout.spacing
-        // Peek half a row so it's obvious the list scrolls.
-        if needsScroll { gridHeight += Layout.cardHeight * 0.35 }
+        let gridWidth = CGFloat(columns) * cardWidth + CGFloat(columns - 1) * Layout.spacing
+        let gridHeight = CGFloat(rows) * cardHeight + CGFloat(rows - 1) * Layout.spacing
         openSize = CGSize(
             width: max(gridWidth + Layout.sidePadding * 2, closedSize.width + 40),
             height: headerHeight + bannerHeight + gridHeight + Layout.bottomPadding
         )
-    }
-
-    var headerHeight: CGFloat { max(closedSize.height, 6) + Layout.topGap }
-
-    // MARK: - Thumbnails
-
-    private func refreshThumbnails() {
-        thumbnailTask?.cancel()
-        guard hasScreenCapture else { return }
-        let targets = windows
-        let pixelWidth = Layout.cardWidth * (activeScreen?.backingScaleFactor ?? 2)
-        thumbnailTask = Task { [weak self] in
-            let images = await WindowCatalog.captureThumbnails(for: targets, maxPixelWidth: pixelWidth)
-            guard !Task.isCancelled, let self else { return }
-            self.thumbnails.merge(images) { _, new in new }
-        }
     }
 
     // MARK: - Leave detection
@@ -270,7 +262,7 @@ final class NotchWindowSwitcher {
         stopWatching()
         outsideSince = nil
         let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { _ in
-            Task { @MainActor in NotchWindowSwitcher.shared.checkCursor() }
+            Task { @MainActor in NotchSpaceSwitcher.shared.checkCursor() }
         }
         RunLoop.main.add(timer, forMode: .common)
         watchTimer = timer
@@ -282,7 +274,10 @@ final class NotchWindowSwitcher {
     }
 
     private func checkCursor() {
-        guard let screen = activeScreen else { return }
+        guard let screen = activeScreen, editingKey == nil else {
+            outsideSince = nil
+            return
+        }
         let point = NSEvent.mouseLocation
         let sheet = CGRect(
             x: screen.frame.midX - openSize.width / 2, y: screen.frame.maxY - openSize.height,
@@ -303,7 +298,7 @@ final class NotchWindowSwitcher {
 
     private func makePanel() -> SwitcherPanel {
         let panel = SwitcherPanel()
-        let host = NSHostingView(rootView: NotchWindowSwitcherView(switcher: self))
+        let host = NSHostingView(rootView: NotchSpaceSwitcherView(switcher: self, store: SpaceSnapshotStore.shared))
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
@@ -311,8 +306,8 @@ final class NotchWindowSwitcher {
     }
 }
 
-/// Borderless, non-activating panel above the menu bar. Never activates this app, so
-/// the app you switch away from stays frontmost until a window is picked.
+/// Borderless, non-activating panel above the menu bar. Can take keyboard focus for
+/// renaming without activating this app, so the app you were in stays frontmost.
 final class SwitcherPanel: NSPanel {
     init() {
         super.init(
@@ -336,6 +331,10 @@ final class SwitcherPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     override func cancelOperation(_ sender: Any?) {
-        NotchWindowSwitcher.shared.close()
+        if NotchSpaceSwitcher.shared.editingKey != nil {
+            NotchSpaceSwitcher.shared.editingKey = nil
+        } else {
+            NotchSpaceSwitcher.shared.close()
+        }
     }
 }
