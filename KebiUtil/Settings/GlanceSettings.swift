@@ -118,6 +118,7 @@ final class GlanceSettings {
         static let soundEnabled = "GlanceSettings.soundEnabled"
         static let menuBarCollapseEnabled = "GlanceSettings.menuBarCollapseEnabled"
         static let windowSnapEnabled = "GlanceSettings.windowSnapEnabled"
+        static let notchSwitcherEnabled = "GlanceSettings.notchSwitcherEnabled"
         static let menuBarAutoCollapseSeconds = "GlanceSettings.menuBarAutoCollapseSeconds"
         static let soundVolume = "GlanceSettings.soundVolume"
         static let showsInMenuBar = "GlanceSettings.showsInMenuBar"
@@ -229,6 +230,10 @@ final class GlanceSettings {
     /// Rectangle-style ⌃⌥-arrow window tiling (see WindowSnapper).
     var windowSnapEnabled: Bool {
         didSet { defaults.set(windowSnapEnabled, forKey: Key.windowSnapEnabled) }
+    }
+    /// Hovering the notch drops down a list of open windows with previews (see NotchWindowSwitcher).
+    var notchSwitcherEnabled: Bool {
+        didSet { defaults.set(notchSwitcherEnabled, forKey: Key.notchSwitcherEnabled) }
     }
     /// Seconds after expanding before the bar folds itself again; 0 = never.
     var menuBarAutoCollapseSeconds: Int {
@@ -360,6 +365,7 @@ final class GlanceSettings {
         soundEnabled = defaults.object(forKey: Key.soundEnabled) as? Bool ?? true
         menuBarCollapseEnabled = defaults.object(forKey: Key.menuBarCollapseEnabled) as? Bool ?? true
         windowSnapEnabled = defaults.object(forKey: Key.windowSnapEnabled) as? Bool ?? true
+        notchSwitcherEnabled = defaults.object(forKey: Key.notchSwitcherEnabled) as? Bool ?? true
         menuBarAutoCollapseSeconds = defaults.object(forKey: Key.menuBarAutoCollapseSeconds) as? Int ?? 10
         soundVolume = (defaults.object(forKey: Key.soundVolume) as? Int)
             .map { min(max($0, Self.soundVolumeRange.lowerBound), Self.soundVolumeRange.upperBound) } ?? 6
