@@ -98,6 +98,8 @@ final class NotchSpaceSwitcher {
     /// Set when the sheet closes, so the cursor still resting on the notch doesn't reopen it at once.
     private var suppressUntilLeave = false
     private var lastBlockReason: String?
+    private var lastMouseUpAt: Date?
+    private var dragStartedAt: Date?
     /// When `isBusy` was last set, so a Mission Control step that never returns can't block hovering for good.
     private var busySince: Date?
 
@@ -126,11 +128,17 @@ final class NotchSpaceSwitcher {
 
     private func startMonitoring() {
         guard globalMonitor == nil else { return }
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { _ in
-            Task { @MainActor in NotchSpaceSwitcher.shared.mouseMoved() }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { event in
+            let isUp = event.type == .leftMouseUp
+            Task { @MainActor in
+                if isUp { NotchSpaceSwitcher.shared.lastMouseUpAt = Date() } else { NotchSpaceSwitcher.shared.mouseMoved() }
+            }
         }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
-            Task { @MainActor in NotchSpaceSwitcher.shared.mouseMoved() }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseUp]) { event in
+            let isUp = event.type == .leftMouseUp
+            Task { @MainActor in
+                if isUp { NotchSpaceSwitcher.shared.lastMouseUpAt = Date() } else { NotchSpaceSwitcher.shared.mouseMoved() }
+            }
             return event
         }
         let poll = Timer(timeInterval: 0.1, repeats: true) { _ in
@@ -367,6 +375,7 @@ final class NotchSpaceSwitcher {
         dragPoint = point
         draggingKey = space.key
         dropIndex = index
+        dragStartedAt = Date()
         if GlanceSettings.shared.hapticFeedbackEnabled {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         }
@@ -476,8 +485,12 @@ final class NotchSpaceSwitcher {
 
     private func checkCursor() {
         // A drag whose mouse-up never reached the card (e.g. released outside the panel).
-        if draggingKey != nil && NSEvent.pressedMouseButtons & 1 == 0 {
-            log.notice("drag ended without mouse-up — cancelling it")
+        // A drag whose mouse-up was seen but never reached the card's gesture. Goes by the
+        // event, not the live button state: trackpad drags (three-finger, tap-and-drag)
+        // can read as "no button down" mid-drag.
+        if draggingKey != nil, let up = lastMouseUpAt, let start = dragStartedAt, up > start,
+           Date().timeIntervalSince(up) > 0.4 {
+            log.notice("drag ended without reaching the card — cancelling it")
             endDrag()
         }
         guard let screen = activeScreen, editingKey == nil, draggingKey == nil else {
