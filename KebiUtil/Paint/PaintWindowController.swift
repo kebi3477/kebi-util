@@ -216,6 +216,11 @@ private struct PaintToolBar: View {
                 ForEach(PaintModel.widths, id: \.self) { width in
                     PaintWidthButton(model: model, width: width)
                 }
+                Text("\(Int(model.strokeWidth))px")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34)
+                    .help("− + 로 1px씩, [ ] 로 단계별 조절")
             }
 
             PaintBarDivider()
@@ -393,7 +398,7 @@ private struct PaintWidthButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("굵기 \(Int(width)) ([ ] 로 조절)")
+        .help("굵기 \(Int(width))px — [ ] 단계, − + 1px씩")
     }
 }
 

@@ -11,7 +11,9 @@
 //
 //  Shortcuts: ⌘V paste · ⌘C copy page · ⌘Z / ⌘⇧Z undo / redo · ⌘S save PNG ·
 //  ⌘A select all · ⌫ delete the selection · Esc drop it · hold ⇧ for a straight line ·
-//  V select · P pen · H highlighter · E eraser · [ ] thinner / thicker.
+//  ⇧-click draws a straight line from the end of the last line ·
+//  V select · P pen · H highlighter · E eraser · [ ] preset thinner / thicker ·
+//  − + one pixel thinner / thicker.
 //
 
 import AppKit
@@ -74,14 +76,25 @@ final class PaintModel {
     var strokeWidth: CGFloat {
         switch tool {
         case .pen, .select: return width
-        case .highlighter: return max(width * 3, 14)
-        case .eraser: return max(width * 4, 16)
+        case .highlighter: return max(width * 3, 6)
+        case .eraser: return max(width * 4, 8)
         }
     }
 
+    static let widthRange: ClosedRange<CGFloat> = 1...60
+
+    /// [ ]: jumps to the next preset up or down from wherever the width is now.
     func stepWidth(_ step: Int) {
-        guard let index = Self.widths.firstIndex(of: width) else { width = 4; return }
-        width = Self.widths[min(max(index + step, 0), Self.widths.count - 1)]
+        if step > 0 {
+            width = Self.widths.first { $0 > width } ?? width
+        } else {
+            width = Self.widths.last { $0 < width } ?? width
+        }
+    }
+
+    /// + −: one pixel at a time, anywhere in `widthRange`.
+    func nudgeWidth(_ delta: CGFloat) {
+        width = min(max(width + delta, Self.widthRange.lowerBound), Self.widthRange.upperBound)
     }
 
     weak var canvas: PaintCanvasView?
@@ -230,6 +243,8 @@ final class PaintCanvasView: NSView {
     private var selection: Set<Int> = []
     /// The box being dragged out with the select tool.
     private var marquee: CGRect?
+    /// Where the last drawn line ended, for ⇧-click straight lines.
+    private var lastPoint: CGPoint?
 
     /// The one selected picture, which also gets resize handles.
     private var singlePicture: (index: Int, picture: Picture)? {
@@ -442,9 +457,11 @@ final class PaintCanvasView: NSView {
         }
 
         recordUndo()
-        current = Stroke(points: [point], color: model.strokeColor, width: model.strokeWidth,
-                         isEraser: model.tool == .eraser)
-        dragMode = .draw(start: point)
+        // ⇧-click: a straight line from where the last line ended to here.
+        let start = shift ? (lastPoint ?? point) : point
+        current = Stroke(points: start == point ? [point] : [start, point], color: model.strokeColor,
+                         width: model.strokeWidth, isEraser: model.tool == .eraser)
+        dragMode = .draw(start: start)
         needsDisplay = true
     }
 
@@ -497,6 +514,7 @@ final class PaintCanvasView: NSView {
         case .draw:
             if let current {
                 items.append(.stroke(current))
+                lastPoint = current.points.last
                 self.current = nil
             }
         case .move(_, _, let moved):
@@ -567,6 +585,8 @@ final class PaintCanvasView: NSView {
         case kVK_ANSI_E: model.tool = .eraser
         case kVK_ANSI_LeftBracket: model.stepWidth(-1)
         case kVK_ANSI_RightBracket: model.stepWidth(1)
+        case kVK_ANSI_Equal, kVK_ANSI_KeypadPlus: model.nudgeWidth(1)
+        case kVK_ANSI_Minus, kVK_ANSI_KeypadMinus: model.nudgeWidth(-1)
         case kVK_Delete, kVK_ForwardDelete:
             deleteSelection()
         case kVK_Escape:
@@ -600,6 +620,7 @@ final class PaintCanvasView: NSView {
         guard !items.isEmpty else { return }
         recordUndo()
         items.removeAll()
+        lastPoint = nil
         selection = []
         needsDisplay = true
         syncModel()
