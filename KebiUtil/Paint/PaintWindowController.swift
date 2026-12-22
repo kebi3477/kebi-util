@@ -99,13 +99,17 @@ final class PaintWindowController: NSObject, NSWindowDelegate {
         let canvas = PaintCanvasView(model: model)
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 960, height: 660),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "그림판"
+        // The page runs under the title bar; the toolbars float on top of it.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = PaintCanvasView.background
         window.isReleasedWhenClosed = false
-        window.minSize = CGSize(width: 560, height: 360)
+        window.minSize = CGSize(width: 680, height: 420)
         // Comes to the desktop you're on instead of pulling you back to where it was opened.
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
         window.delegate = self
@@ -133,11 +137,18 @@ private struct PaintRootView: View {
     let canvas: PaintCanvasView
 
     var body: some View {
-        VStack(spacing: 0) {
-            PaintToolbar(model: model)
-            Divider()
+        ZStack {
             CanvasHost(canvas: canvas)
+            VStack {
+                PaintToolBar(model: model)
+                    .padding(.top, 34)
+                Spacer()
+                PaintActionBar(model: model)
+                    .padding(.bottom, 16)
+            }
+            .padding(.horizontal, 16)
         }
+        .tint(Color(red: 0.0, green: 0.45, blue: 0.95))
     }
 }
 
@@ -147,117 +158,297 @@ private struct CanvasHost: NSViewRepresentable {
     func updateNSView(_ nsView: PaintCanvasView, context: Context) {}
 }
 
-private struct PaintToolbar: View {
+/// Floating capsule shared by both bars.
+private struct PaintFloatingBar<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(spacing: 10) { content }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(.regularMaterial)
+                    .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
+                    .shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
+            )
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.black.opacity(0.07), lineWidth: 0.5))
+    }
+}
+
+private struct PaintBarDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(width: 1, height: 20)
+    }
+}
+
+/// Top bar: tool, color, thickness, undo/redo.
+private struct PaintToolBar: View {
     @Bindable var model: PaintModel
 
     var body: some View {
-        HStack(spacing: 14) {
+        PaintFloatingBar {
             HStack(spacing: 2) {
-                toolButton(.pen, symbol: "pencil.tip", help: "펜")
-                toolButton(.eraser, symbol: "eraser", help: "지우개")
+                PaintToolButton(model: model, tool: .select, symbol: "cursorarrow", help: "선택 (V) — 클릭하거나 끌어서 고르고 ⌫ 로 지우기")
+                PaintToolButton(model: model, tool: .pen, symbol: "pencil.tip", help: "펜 (P)")
+                PaintToolButton(model: model, tool: .highlighter, symbol: "highlighter", help: "형광펜 (H)")
+                PaintToolButton(model: model, tool: .eraser, symbol: "eraser", help: "지우개 (E)")
             }
-            .padding(2)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
 
-            HStack(spacing: 6) {
-                ForEach(PaintModel.palette.indices, id: \.self) { index in
-                    let isSelected = model.tool == .pen && model.colorIndex == index
-                    Button {
-                        model.colorIndex = index
-                        model.tool = .pen
-                    } label: {
-                        Circle()
-                            .fill(Color(nsColor: PaintModel.palette[index]))
-                            .frame(width: 18, height: 18)
-                            .padding(3)
-                            .overlay(Circle().strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            PaintBarDivider()
 
             HStack(spacing: 4) {
-                ForEach(PaintModel.widths, id: \.self) { width in
-                    Button {
-                        model.width = width
-                    } label: {
-                        Circle()
-                            .fill(Color.primary)
-                            .frame(width: min(width + 3, 15), height: min(width + 3, 15))
-                            .frame(width: 26, height: 26)
-                            .background(RoundedRectangle(cornerRadius: 6)
-                                .fill(model.width == width ? Color.accentColor.opacity(0.18) : .clear))
+                ForEach(PaintModel.palette.indices, id: \.self) { index in
+                    PaintSwatchButton(color: PaintModel.palette[index].color,
+                                 isSelected: model.colorIndex == index && model.tool != .eraser,
+                                 help: PaintModel.palette[index].name) {
+                        model.pick(colorIndex: index)
                     }
-                    .buttonStyle(.plain)
-                    .help("굵기 \(Int(width))")
+                }
+                PaintCustomColorButton(model: model)
+            }
+
+            PaintBarDivider()
+
+            HStack(spacing: 2) {
+                ForEach(PaintModel.widths, id: \.self) { width in
+                    PaintWidthButton(model: model, width: width)
                 }
             }
 
-            Divider().frame(height: 22)
+            PaintBarDivider()
 
-            iconButton("arrow.uturn.backward", help: "되돌리기 (⌘Z)", enabled: model.canUndo) { model.canvas?.undo() }
-            iconButton("arrow.uturn.forward", help: "다시 하기 (⌘⇧Z)", enabled: model.canRedo) { model.canvas?.redo() }
-            iconButton("trash", help: "모두 지우기", enabled: !model.isEmpty) { model.canvas?.clear() }
-
-            Spacer(minLength: 8)
-
-            if let notice = model.notice {
-                Text(notice)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .transition(.opacity)
+            HStack(spacing: 2) {
+                PaintIconButton(symbol: "arrow.uturn.backward", help: "되돌리기 (⌘Z)", enabled: model.canUndo) {
+                    model.canvas?.undo()
+                }
+                PaintIconButton(symbol: "arrow.uturn.forward", help: "다시 하기 (⌘⇧Z)", enabled: model.canRedo) {
+                    model.canvas?.redo()
+                }
+                PaintIconButton(symbol: "delete.left", help: "선택한 것 지우기 (⌫)", enabled: model.hasSelection) {
+                    model.canvas?.deleteSelection()
+                }
+                PaintIconButton(symbol: "trash", help: "모두 지우기", enabled: !model.isEmpty) {
+                    model.canvas?.clear()
+                }
             }
+        }
+    }
+}
 
-            labeledButton("doc.on.clipboard", title: "붙여넣기", help: "이미지 붙여넣기 (⌘V)") { model.canvas?.paste() }
-            labeledButton("doc.on.doc", title: "복사", help: "그림 전체를 이미지로 복사 (⌘C)", prominent: true) {
+/// Bottom bar: image in and out.
+private struct PaintActionBar: View {
+    let model: PaintModel
+
+    var body: some View {
+        PaintFloatingBar {
+            if let notice = model.notice {
+                Label(notice, systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                PaintBarDivider()
+            }
+            PaintPillButton(symbol: "doc.on.clipboard", title: "붙여넣기", help: "이미지 붙여넣기 (⌘V)") {
+                model.canvas?.paste()
+            }
+            PaintPillButton(symbol: "square.and.arrow.down", title: "저장", help: "PNG로 저장 (⌘S)") {
+                model.canvas?.save()
+            }
+            PaintPillButton(symbol: "doc.on.doc.fill", title: "이미지 복사", help: "그림 전체를 이미지로 복사 (⌘C)", prominent: true) {
                 model.canvas?.copyPage()
             }
-            iconButton("square.and.arrow.down", help: "PNG로 저장 (⌘S)", enabled: true) { model.canvas?.save() }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .animation(.easeOut(duration: 0.15), value: model.notice)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: model.notice)
     }
+}
 
-    private func toolButton(_ tool: PaintModel.Tool, symbol: String, help: String) -> some View {
+private struct PaintToolButton: View {
+    let model: PaintModel
+    let tool: PaintModel.Tool
+    let symbol: String
+    let help: String
+    @State private var hovering = false
+
+    var body: some View {
+        let selected = model.tool == tool
         Button {
             model.tool = tool
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .medium))
-                .frame(width: 30, height: 26)
-                .background(RoundedRectangle(cornerRadius: 6)
-                    .fill(model.tool == tool ? Color.accentColor.opacity(0.2) : .clear))
-                .foregroundStyle(model.tool == tool ? Color.accentColor : .primary)
+                .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                .frame(width: 34, height: 30)
+                .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(selected ? Color.accentColor : Color.primary.opacity(hovering ? 0.08 : 0))
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .animation(.easeOut(duration: 0.12), value: selected)
+    }
+}
+
+private struct PaintSwatchButton: View {
+    let color: NSColor
+    let isSelected: Bool
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(Color(nsColor: color))
+                    .frame(width: 20, height: 20)
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
+                if isSelected {
+                    Circle()
+                        .strokeBorder(Color(nsColor: color), lineWidth: 2)
+                        .frame(width: 28, height: 28)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .frame(width: 28, height: 28)
+            .scaleEffect(hovering && !isSelected ? 1.12 : 1)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isSelected)
         .help(help)
     }
+}
 
-    private func iconButton(_ symbol: String, help: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+/// Rainbow ring around the custom color; opens the system color panel.
+private struct PaintCustomColorButton: View {
+    let model: PaintModel
+    @State private var hovering = false
+
+    private static let rainbow = AngularGradient(
+        colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .red],
+        center: .center
+    )
+
+    var body: some View {
+        let isSelected = model.colorIndex == nil && model.tool != .eraser
+        Button {
+            model.openColorPanel()
+        } label: {
+            ZStack {
+                Circle()
+                    .strokeBorder(Self.rainbow, lineWidth: isSelected ? 3 : 2.5)
+                    .frame(width: isSelected ? 28 : 22, height: isSelected ? 28 : 22)
+                Circle()
+                    .fill(Color(nsColor: model.customColor))
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
+                if isSelected {
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 5, height: 5)
+                }
+            }
+            .frame(width: 28, height: 28)
+            .scaleEffect(hovering && !isSelected ? 1.12 : 1)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isSelected)
+        .help("다른 색 고르기")
+    }
+}
+
+private struct PaintWidthButton: View {
+    let model: PaintModel
+    let width: CGFloat
+    @State private var hovering = false
+
+    var body: some View {
+        let selected = model.width == width
+        Button {
+            model.width = width
+        } label: {
+            Capsule()
+                .fill(model.tool == .eraser ? Color.primary.opacity(0.7) : Color(nsColor: model.color))
+                .frame(width: 16, height: min(width, 12))
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(selected ? 0.12 : (hovering ? 0.06 : 0)))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("굵기 \(Int(width)) ([ ] 로 조절)")
+    }
+}
+
+private struct PaintIconButton: View {
+    let symbol: String
+    let help: String
+    let enabled: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
-                .frame(width: 28, height: 26)
+                .frame(width: 30, height: 30)
+                .foregroundStyle(Color.primary.opacity(0.8))
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(hovering && enabled ? 0.08 : 0))
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
+        .opacity(enabled ? 1 : 0.3)
+        .onHover { hovering = $0 }
         .help(help)
     }
+}
 
-    private func labeledButton(_ symbol: String, title: String, help: String, prominent: Bool = false,
-                               action: @escaping () -> Void) -> some View {
+private struct PaintPillButton: View {
+    let symbol: String
+    let title: String
+    let help: String
+    var prominent = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.system(size: 12.5, weight: .semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7)
-                    .fill(prominent ? Color.accentColor : Color.primary.opacity(0.08)))
-                .foregroundStyle(prominent ? Color.white : .primary)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .foregroundStyle(prominent ? Color.white : Color.primary.opacity(0.85))
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(prominent
+                              ? Color.accentColor.opacity(hovering ? 0.88 : 1)
+                              : Color.primary.opacity(hovering ? 0.1 : 0.05))
+                )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .help(help)
     }
 }

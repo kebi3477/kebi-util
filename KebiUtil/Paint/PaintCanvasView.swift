@@ -5,10 +5,13 @@
 //  The drawing surface of the paint window: a white page you draw on with a pen or
 //  erase, plus pictures pasted (⌘V) or dropped in. A freshly pasted picture stays
 //  selected so it can be moved or resized by its corners; clicking elsewhere puts it
-//  down, double-clicking it picks it up again. ⌘C copies the whole page as an image.
+//  down, double-clicking it picks it up again. The select tool picks lines and
+//  pictures by clicking (⇧ adds) or by dragging a box around them, to move or delete
+//  them. ⌘C copies the whole page as an image.
 //
 //  Shortcuts: ⌘V paste · ⌘C copy page · ⌘Z / ⌘⇧Z undo / redo · ⌘S save PNG ·
-//  ⌫ delete the selected picture · Esc put it down · hold ⇧ for a straight line.
+//  ⌘A select all · ⌫ delete the selection · Esc drop it · hold ⇧ for a straight line ·
+//  V select · P pen · H highlighter · E eraser · [ ] thinner / thicker.
 //
 
 import AppKit
@@ -19,30 +22,97 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 final class PaintModel {
-    enum Tool { case pen, eraser }
+    enum Tool { case select, pen, highlighter, eraser }
 
-    static let palette: [NSColor] = [
-        .black,
-        NSColor(srgbRed: 0.90, green: 0.28, blue: 0.30, alpha: 1),
-        NSColor(srgbRed: 0.18, green: 0.44, blue: 0.92, alpha: 1),
-        NSColor(srgbRed: 0.18, green: 0.64, blue: 0.31, alpha: 1),
-        NSColor(srgbRed: 0.96, green: 0.62, blue: 0.04, alpha: 1),
-        NSColor(srgbRed: 0.55, green: 0.36, blue: 0.96, alpha: 1),
+    struct Swatch {
+        let name: String
+        let color: NSColor
+    }
+
+    private static func rgb(_ hex: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+
+    /// Ink colors picked to read well on white and to stay distinct from each other,
+    /// also as a translucent highlighter.
+    static let palette: [Swatch] = [
+        Swatch(name: "검정", color: rgb(0x1F2328)),
+        Swatch(name: "빨강", color: rgb(0xE5484D)),
+        Swatch(name: "주황", color: rgb(0xF76B15)),
+        Swatch(name: "노랑", color: rgb(0xFFC53D)),
+        Swatch(name: "초록", color: rgb(0x30A46C)),
+        Swatch(name: "파랑", color: rgb(0x0090FF)),
+        Swatch(name: "보라", color: rgb(0x8E4EC6)),
+        Swatch(name: "분홍", color: rgb(0xD6409F)),
     ]
     static let widths: [CGFloat] = [2, 4, 8, 14]
 
-    var tool: Tool = .pen
-    var colorIndex = 0
-    var width: CGFloat = 4
+    var tool: Tool = .pen { didSet { canvas?.toolDidChange() } }
+    /// Index into `palette`, or nil while the custom color is in use.
+    var colorIndex: Int? = 0 { didSet { canvas?.refreshCursor() } }
+    var customColor: NSColor = rgb(0x12A594) { didSet { canvas?.refreshCursor() } }
+    var width: CGFloat = 4 { didSet { canvas?.refreshCursor() } }
     var canUndo = false
     var canRedo = false
     var isEmpty = true
+    var hasSelection = false
     /// Short confirmation shown in the toolbar ("복사했어요").
     var notice: String?
 
-    var color: NSColor { Self.palette[colorIndex] }
+    var color: NSColor { colorIndex.map { Self.palette[$0].color } ?? customColor }
+
+    /// What a stroke started now looks like.
+    var strokeColor: NSColor {
+        switch tool {
+        case .pen, .select: return color
+        case .highlighter: return color.withAlphaComponent(0.35)
+        case .eraser: return PaintCanvasView.background
+        }
+    }
+
+    var strokeWidth: CGFloat {
+        switch tool {
+        case .pen, .select: return width
+        case .highlighter: return max(width * 3, 14)
+        case .eraser: return max(width * 4, 16)
+        }
+    }
+
+    func stepWidth(_ step: Int) {
+        guard let index = Self.widths.firstIndex(of: width) else { width = 4; return }
+        width = Self.widths[min(max(index + step, 0), Self.widths.count - 1)]
+    }
 
     weak var canvas: PaintCanvasView?
+
+    /// Picks a palette color (nil: the custom one). With lines selected it recolors
+    /// them; otherwise it gets a drawing tool ready in that color.
+    func pick(colorIndex index: Int?) {
+        colorIndex = index
+        if tool == .select, hasSelection {
+            canvas?.recolorSelection(color)
+        } else if tool == .eraser || tool == .select {
+            tool = .pen
+        }
+    }
+
+    private let colorPanelBridge = PaintColorPanelBridge()
+
+    /// The system color panel, wired to the custom color. Our own button opens it,
+    /// because SwiftUI's ColorPicker draws a square well that doesn't fit the bar.
+    func openColorPanel() {
+        colorPanelBridge.model = self
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)
+        panel.showsAlpha = false
+        panel.isContinuous = true
+        panel.color = customColor
+        panel.setTarget(colorPanelBridge)
+        panel.setAction(#selector(PaintColorPanelBridge.colorChanged(_:)))
+        pick(colorIndex: nil)
+        panel.orderFront(nil)
+    }
 
     private var noticeTask: DispatchWorkItem?
 
@@ -55,11 +125,23 @@ final class PaintModel {
     }
 }
 
+/// Target of the shared color panel (an @Observable class can't be one itself).
+final class PaintColorPanelBridge: NSObject {
+    weak var model: PaintModel?
+
+    @objc func colorChanged(_ sender: NSColorPanel) {
+        guard let model else { return }
+        model.customColor = sender.color.usingColorSpace(.sRGB) ?? sender.color
+        model.pick(colorIndex: nil)
+    }
+}
+
 final class PaintCanvasView: NSView {
     struct Stroke {
         var points: [CGPoint]
         var color: NSColor
         var width: CGFloat
+        var isEraser = false
     }
 
     struct Picture {
@@ -70,13 +152,69 @@ final class PaintCanvasView: NSView {
     enum Item {
         case stroke(Stroke)
         case picture(Picture)
+
+        var isEraser: Bool {
+            if case .stroke(let stroke) = self { return stroke.isEraser }
+            return false
+        }
+
+        /// What it covers on the page, ink width included.
+        var frame: CGRect {
+            switch self {
+            case .picture(let picture):
+                return picture.rect
+            case .stroke(let stroke):
+                let xs = stroke.points.map(\.x), ys = stroke.points.map(\.y)
+                guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return .null }
+                return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+                    .insetBy(dx: -stroke.width / 2, dy: -stroke.width / 2)
+            }
+        }
+
+        func contains(_ point: CGPoint) -> Bool {
+            switch self {
+            case .picture(let picture):
+                return picture.rect.contains(point)
+            case .stroke(let stroke):
+                // A little slack around thin lines so they're easy to click.
+                let reach = stroke.width / 2 + 5
+                guard stroke.points.count > 1 else {
+                    return stroke.points.first.map { hypot($0.x - point.x, $0.y - point.y) <= reach } ?? false
+                }
+                guard frame.insetBy(dx: -5, dy: -5).contains(point) else { return false }
+                return PaintCanvasView.smoothPath(stroke.points).cgPath
+                    .copy(strokingWithWidth: reach * 2, lineCap: .round, lineJoin: .round, miterLimit: 10)
+                    .contains(point)
+            }
+        }
+
+        func intersects(_ rect: CGRect) -> Bool {
+            switch self {
+            case .picture(let picture):
+                return picture.rect.intersects(rect)
+            case .stroke(let stroke):
+                return stroke.points.contains { rect.contains($0) }
+            }
+        }
+
+        func offsetBy(dx: CGFloat, dy: CGFloat) -> Item {
+            switch self {
+            case .picture(var picture):
+                picture.rect = picture.rect.offsetBy(dx: dx, dy: dy)
+                return .picture(picture)
+            case .stroke(var stroke):
+                stroke.points = stroke.points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+                return .stroke(stroke)
+            }
+        }
     }
 
     private enum DragMode {
         case none
         case draw(start: CGPoint)
-        case move(start: CGPoint, original: CGRect)
+        case move(start: CGPoint, originals: [Int: Item], moved: Bool)
         case resize(anchor: CGPoint, original: CGRect)
+        case marquee(start: CGPoint, base: Set<Int>)
     }
 
     static let background = NSColor.white
@@ -88,8 +226,16 @@ final class PaintCanvasView: NSView {
     private var undoStack: [[Item]] = []
     private var redoStack: [[Item]] = []
     private var current: Stroke?
-    /// Index into `items` of the picture that can be moved/resized right now.
-    private var selected: Int?
+    /// Indices into `items` of what's selected (moved, deleted, recolored together).
+    private var selection: Set<Int> = []
+    /// The box being dragged out with the select tool.
+    private var marquee: CGRect?
+
+    /// The one selected picture, which also gets resize handles.
+    private var singlePicture: (index: Int, picture: Picture)? {
+        guard selection.count == 1, let index = selection.first, case .picture(let picture) = items[index] else { return nil }
+        return (index, picture)
+    }
     private var dragMode: DragMode = .none
     /// True while rendering for copy/save, so the selection frame stays out of the image.
     private var isExporting = false
@@ -108,7 +254,49 @@ final class PaintCanvasView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .crosshair)
+        addCursorRect(bounds, cursor: brushCursor ?? .crosshair)
+    }
+
+    private var brushCursor: NSCursor?
+
+    /// A ring the size and color of the brush, so you see where and how thick it lands.
+    func refreshCursor() {
+        if model.tool == .select {
+            brushCursor = .arrow
+            window?.invalidateCursorRects(for: self)
+            return
+        }
+        let diameter = max(model.strokeWidth, 6)
+        let side = ceil(diameter + 4)
+        let image = NSImage(size: CGSize(width: side, height: side), flipped: false) { rect in
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: (side - diameter) / 2, dy: (side - diameter) / 2))
+            if self.model.tool == .eraser {
+                NSColor.white.withAlphaComponent(0.6).setFill()
+                ring.fill()
+                NSColor.black.withAlphaComponent(0.55).setStroke()
+                ring.lineWidth = 1
+                ring.stroke()
+            } else {
+                self.model.strokeColor.setFill()
+                ring.fill()
+                // White halo keeps a dark or tiny brush visible on any color.
+                NSColor.white.setStroke()
+                ring.lineWidth = 1.5
+                ring.stroke()
+                NSColor.black.withAlphaComponent(0.35).setStroke()
+                let outer = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+                outer.lineWidth = 0.75
+                outer.stroke()
+            }
+            return true
+        }
+        brushCursor = NSCursor(image: image, hotSpot: CGPoint(x: side / 2, y: side / 2))
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshCursor()
     }
 
     // MARK: - Drawing
@@ -118,8 +306,22 @@ final class PaintCanvasView: NSView {
         dirtyRect.fill()
         for item in items { draw(item) }
         if let current { draw(.stroke(current)) }
-        if !isExporting, let selected, case .picture(let picture) = items[selected] {
-            drawSelection(around: picture.rect)
+        guard !isExporting else { return }
+        if let (_, picture) = singlePicture {
+            drawSelection(around: picture.rect, handles: true)
+        } else {
+            for index in selection.sorted() {
+                drawSelection(around: items[index].frame.insetBy(dx: -4, dy: -4), handles: false)
+            }
+        }
+        if let marquee {
+            let box = NSBezierPath(rect: marquee)
+            NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+            box.fill()
+            box.lineWidth = 1
+            box.setLineDash([4, 3], count: 2, phase: 0)
+            NSColor.controlAccentColor.setStroke()
+            box.stroke()
         }
     }
 
@@ -146,7 +348,7 @@ final class PaintCanvasView: NSView {
     }
 
     /// Curves through the midpoints of the sampled points, so fast strokes don't look jagged.
-    private static func smoothPath(_ points: [CGPoint]) -> NSBezierPath {
+    fileprivate static func smoothPath(_ points: [CGPoint]) -> NSBezierPath {
         let path = NSBezierPath()
         path.move(to: points[0])
         guard points.count > 2 else {
@@ -161,12 +363,13 @@ final class PaintCanvasView: NSView {
         return path
     }
 
-    private func drawSelection(around rect: CGRect) {
+    private func drawSelection(around rect: CGRect, handles: Bool) {
         let frame = NSBezierPath(rect: rect.insetBy(dx: -1, dy: -1))
         frame.lineWidth = 1.5
         frame.setLineDash([5, 4], count: 2, phase: 0)
         NSColor.controlAccentColor.setStroke()
         frame.stroke()
+        guard handles else { return }
         for corner in Self.corners(of: rect) {
             let s = Self.handleSize
             let handle = NSBezierPath(rect: CGRect(x: corner.x - s / 2, y: corner.y - s / 2, width: s, height: s))
@@ -188,29 +391,50 @@ final class PaintCanvasView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        let shift = event.modifierFlags.contains(.shift)
 
-        if let selected, case .picture(let picture) = items[selected] {
+        if let (_, picture) = singlePicture {
             let corners = Self.corners(of: picture.rect)
             if let hit = corners.firstIndex(where: { hypot($0.x - point.x, $0.y - point.y) <= Self.handleSize }) {
                 recordUndo()
                 dragMode = .resize(anchor: corners[3 - hit], original: picture.rect)
                 return
             }
-            if picture.rect.contains(point) {
-                recordUndo()
-                dragMode = .move(start: point, original: picture.rect)
-                return
-            }
-            deselect()
         }
 
-        if event.clickCount == 2, let index = pictureIndex(at: point) {
+        // Grabbing something already selected moves the whole selection.
+        if !shift, selection.contains(where: { items[$0].contains(point) }) {
+            beginMove(at: point)
+            return
+        }
+
+        if model.tool == .select {
+            if let index = itemIndex(at: point) {
+                if shift {
+                    if selection.contains(index) { selection.remove(index) } else { selection.insert(index) }
+                    dragMode = .none
+                } else {
+                    selection = [index]
+                    beginMove(at: point)
+                }
+            } else {
+                if !shift { selection = [] }
+                dragMode = .marquee(start: point, base: selection)
+            }
+            needsDisplay = true
+            syncModel()
+            return
+        }
+
+        deselect()
+
+        if event.clickCount == 2, let index = itemIndex(at: point, picturesOnly: true) {
             // The first click of the double-click left a dot; take it back.
             if case .stroke(let last) = items.last, last.points.count == 1 {
                 items.removeLast()
                 if !undoStack.isEmpty { undoStack.removeLast() }
             }
-            selected = index
+            selection = [index]
             dragMode = .none
             needsDisplay = true
             syncModel()
@@ -218,12 +442,17 @@ final class PaintCanvasView: NSView {
         }
 
         recordUndo()
-        let isEraser = model.tool == .eraser
-        current = Stroke(points: [point],
-                         color: isEraser ? Self.background : model.color,
-                         width: isEraser ? max(model.width * 4, 16) : model.width)
+        current = Stroke(points: [point], color: model.strokeColor, width: model.strokeWidth,
+                         isEraser: model.tool == .eraser)
         dragMode = .draw(start: point)
         needsDisplay = true
+    }
+
+    private func beginMove(at point: CGPoint) {
+        recordUndo()
+        var originals: [Int: Item] = [:]
+        for index in selection { originals[index] = items[index] }
+        dragMode = .move(start: point, originals: originals, moved: false)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -237,12 +466,13 @@ final class PaintCanvasView: NSView {
             } else {
                 current?.points.append(point)
             }
-        case .move(let start, let original):
-            guard let selected, case .picture(var picture) = items[selected] else { return }
-            picture.rect = original.offsetBy(dx: point.x - start.x, dy: point.y - start.y)
-            items[selected] = .picture(picture)
+        case .move(let start, let originals, _):
+            let dx = point.x - start.x, dy = point.y - start.y
+            for (index, original) in originals { items[index] = original.offsetBy(dx: dx, dy: dy) }
+            dragMode = .move(start: start, originals: originals, moved: true)
         case .resize(let anchor, let original):
-            guard let selected, case .picture(var picture) = items[selected] else { return }
+            guard let (index, grabbed) = singlePicture else { return }
+            var picture = grabbed
             // Keeps the picture's proportions; the opposite corner stays put.
             let aspect = original.width / max(original.height, 1)
             let dx = point.x - anchor.x, dy = point.y - anchor.y
@@ -251,32 +481,58 @@ final class PaintCanvasView: NSView {
             picture.rect = CGRect(x: dx < 0 ? anchor.x - width : anchor.x,
                                   y: dy < 0 ? anchor.y - height : anchor.y,
                                   width: width, height: height)
-            items[selected] = .picture(picture)
+            items[index] = .picture(picture)
+        case .marquee(let start, let base):
+            let box = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
+                             width: abs(point.x - start.x), height: abs(point.y - start.y))
+            marquee = box
+            selection = base.union(items.indices.filter { !items[$0].isEraser && items[$0].intersects(box) })
+            syncModel()
         }
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        if case .draw = dragMode, let current {
-            items.append(.stroke(current))
-            self.current = nil
+        switch dragMode {
+        case .draw:
+            if let current {
+                items.append(.stroke(current))
+                self.current = nil
+            }
+        case .move(_, _, let moved):
+            // A plain click on the selection shouldn't leave an empty undo step.
+            if !moved, !undoStack.isEmpty { undoStack.removeLast() }
+        case .marquee:
+            marquee = nil
+        default:
+            break
         }
         dragMode = .none
         needsDisplay = true
         syncModel()
     }
 
-    private func pictureIndex(at point: CGPoint) -> Int? {
+    /// Topmost line or picture under the point. Eraser strokes aren't pickable: they
+    /// only exist to cover things up.
+    private func itemIndex(at point: CGPoint, picturesOnly: Bool = false) -> Int? {
         items.indices.reversed().first { index in
-            if case .picture(let picture) = items[index] { return picture.rect.contains(point) }
-            return false
+            let item = items[index]
+            if item.isEraser { return false }
+            if picturesOnly, case .stroke = item { return false }
+            return item.contains(point)
         }
     }
 
     private func deselect() {
-        guard selected != nil else { return }
-        selected = nil
+        guard !selection.isEmpty else { return }
+        selection = []
         needsDisplay = true
+        syncModel()
+    }
+
+    func toolDidChange() {
+        if model.tool != .select { deselect() }
+        refreshCursor()
     }
 
     // MARK: - Keyboard
@@ -292,6 +548,7 @@ final class PaintCanvasView: NSView {
         case kVK_ANSI_V: paste()
         case kVK_ANSI_Z: shift ? redo() : undo()
         case kVK_ANSI_S: save()
+        case kVK_ANSI_A: selectAll()
         case kVK_ANSI_W: window?.performClose(nil)
         default: return super.performKeyEquivalent(with: event)
         }
@@ -299,12 +556,21 @@ final class PaintCanvasView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
         switch Int(event.keyCode) {
+        case kVK_ANSI_V: model.tool = .select
+        case kVK_ANSI_P: model.tool = .pen
+        case kVK_ANSI_H: model.tool = .highlighter
+        case kVK_ANSI_E: model.tool = .eraser
+        case kVK_ANSI_LeftBracket: model.stepWidth(-1)
+        case kVK_ANSI_RightBracket: model.stepWidth(1)
         case kVK_Delete, kVK_ForwardDelete:
             deleteSelection()
         case kVK_Escape:
             deselect()
-            syncModel()
         default:
             super.keyDown(with: event)
         }
@@ -316,7 +582,7 @@ final class PaintCanvasView: NSView {
         guard let previous = undoStack.popLast() else { NSSound.beep(); return }
         redoStack.append(items)
         items = previous
-        selected = nil
+        selection = []
         needsDisplay = true
         syncModel()
     }
@@ -325,7 +591,7 @@ final class PaintCanvasView: NSView {
         guard let next = redoStack.popLast() else { NSSound.beep(); return }
         undoStack.append(items)
         items = next
-        selected = nil
+        selection = []
         needsDisplay = true
         syncModel()
     }
@@ -334,16 +600,39 @@ final class PaintCanvasView: NSView {
         guard !items.isEmpty else { return }
         recordUndo()
         items.removeAll()
-        selected = nil
+        selection = []
         needsDisplay = true
         syncModel()
     }
 
     func deleteSelection() {
-        guard let selected else { NSSound.beep(); return }
+        guard !selection.isEmpty else { NSSound.beep(); return }
         recordUndo()
-        items.remove(at: selected)
-        self.selected = nil
+        for index in selection.sorted(by: >) { items.remove(at: index) }
+        selection = []
+        needsDisplay = true
+        syncModel()
+    }
+
+    func selectAll() {
+        let all = Set(items.indices.filter { !items[$0].isEraser })
+        guard !all.isEmpty else { return }
+        model.tool = .select
+        selection = all
+        needsDisplay = true
+        syncModel()
+    }
+
+    /// Gives the selected lines a new color (highlighter lines stay see-through).
+    func recolorSelection(_ color: NSColor) {
+        let strokes = selection.filter { if case .stroke = items[$0] { return true }; return false }
+        guard !strokes.isEmpty else { return }
+        recordUndo()
+        for index in strokes {
+            guard case .stroke(var stroke) = items[index] else { continue }
+            stroke.color = color.withAlphaComponent(stroke.color.alphaComponent)
+            items[index] = .stroke(stroke)
+        }
         needsDisplay = true
         syncModel()
     }
@@ -408,7 +697,7 @@ final class PaintCanvasView: NSView {
         items.append(.picture(Picture(image: image,
                                       rect: CGRect(x: mid.x - size.width / 2, y: mid.y - size.height / 2,
                                                    width: size.width, height: size.height))))
-        selected = items.count - 1
+        selection = [items.count - 1]
         needsDisplay = true
         syncModel()
     }
@@ -433,6 +722,7 @@ final class PaintCanvasView: NSView {
         model.canUndo = !undoStack.isEmpty
         model.canRedo = !redoStack.isEmpty
         model.isEmpty = items.isEmpty
+        model.hasSelection = !selection.isEmpty
     }
 
     // MARK: - Drag and drop
