@@ -275,6 +275,26 @@ struct GeneralSettingsPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                SettingsSectionTitle(text: "그림판")
+                SettingsGroup {
+                    SettingsRowContent(title: "\(PaintWindowController.shortcutLabel) 로 그림판 열기") {
+                        GlanceToggle(isOn: $settings.paintHotkeyEnabled)
+                    }
+                    SettingsGroupDivider()
+                    SettingsActionRowContent(title: "그림판", buttonTitle: "열기") {
+                        PaintWindowController.shared.show()
+                    }
+                }
+                Text("흰 종이에 펜으로 그려 설명할 때 써요. ⌘V 로 이미지를 붙여 넣고(모서리를 끌면 크기 조절), ⌘C 로 그림 전체를 이미지로 복사해요. ⇧ 를 누른 채 그리면 직선이에요. 노치 데스크탑 목록의 그림판 카드로도 열 수 있어요.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsMetrics.textSecondary)
+                    .padding(.horizontal, 4)
+            }
+            .onChange(of: settings.paintHotkeyEnabled) { _, _ in
+                PaintWindowController.shared.applySettings()
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
                 SettingsSectionTitle(text: "애니메이션")
                 SettingsGroup {
                     SettingsRowContent(title: "애니메이션 표시") {

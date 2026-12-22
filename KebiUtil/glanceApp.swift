@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MenuBarCollapser.shared.applySettings()
         WindowSnapper.shared.applySettings()
         NotchSpaceSwitcher.shared.applySettings()
+        PaintWindowController.shared.applySettings()
 
         // SwiftUI can flip the app back to `.regular` while installing scenes even with `.suppressed`; re-assert accessory.
         NSApp.setActivationPolicy(.accessory)

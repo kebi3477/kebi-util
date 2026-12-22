@@ -61,6 +61,8 @@ struct NotchSpaceSwitcherView: View {
                 }
                 AddDesktopCard(switcher: switcher)
                     .opacity(switcher.draggingKey == nil ? 1 : 0.3)
+                PaintCard(switcher: switcher)
+                    .opacity(switcher.draggingKey == nil ? 1 : 0.3)
             }
             .coordinateSpace(name: SpaceCard.gridSpace)
             Spacer(minLength: 0)
@@ -373,5 +375,41 @@ private struct AddDesktopCard: View {
         .onHover { hovering = $0 }
         .onTapGesture { switcher.addDesktop() }
         .help("Mission Control에 새 데스크탑 추가")
+    }
+}
+
+/// Opens the paint window (see PaintWindowController).
+private struct PaintCard: View {
+    let switcher: NotchSpaceSwitcher
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.white.opacity(hovering ? 0.92 : 0.82))
+                Image(systemName: "scribble.variable")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(Color(red: 0.9, green: 0.28, blue: 0.3))
+            }
+            .frame(width: switcher.cardWidth - 8, height: switcher.previewHeight)
+            HStack(spacing: 6) {
+                Text("그림판")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(hovering ? 1 : 0.8))
+                Text(PaintWindowController.shortcutLabel)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.horizontal, 2)
+        }
+        .padding(4)
+        .frame(width: switcher.cardWidth, height: switcher.cardHeight, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .scaleEffect(hovering ? 1.03 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
+        .onHover { hovering = $0 }
+        .onTapGesture { switcher.openPaint() }
+        .help("그림판 열기")
     }
 }

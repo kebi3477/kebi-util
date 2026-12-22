@@ -120,6 +120,7 @@ final class GlanceSettings {
         static let windowSnapEnabled = "GlanceSettings.windowSnapEnabled"
         static let notchSwitcherEnabled = "GlanceSettings.notchSwitcherEnabled"
         static let spaceToastEnabled = "GlanceSettings.spaceToastEnabled"
+        static let paintHotkeyEnabled = "GlanceSettings.paintHotkeyEnabled"
         static let menuBarAutoCollapseSeconds = "GlanceSettings.menuBarAutoCollapseSeconds"
         static let soundVolume = "GlanceSettings.soundVolume"
         static let showsInMenuBar = "GlanceSettings.showsInMenuBar"
@@ -239,6 +240,10 @@ final class GlanceSettings {
     /// Brief name toast at the notch whenever the desktop changes (see SpaceToast).
     var spaceToastEnabled: Bool {
         didSet { defaults.set(spaceToastEnabled, forKey: Key.spaceToastEnabled) }
+    }
+    /// ⌃⌥D opens the paint window (see PaintWindowController).
+    var paintHotkeyEnabled: Bool {
+        didSet { defaults.set(paintHotkeyEnabled, forKey: Key.paintHotkeyEnabled) }
     }
     /// Seconds after expanding before the bar folds itself again; 0 = never.
     var menuBarAutoCollapseSeconds: Int {
@@ -372,6 +377,7 @@ final class GlanceSettings {
         windowSnapEnabled = defaults.object(forKey: Key.windowSnapEnabled) as? Bool ?? true
         notchSwitcherEnabled = defaults.object(forKey: Key.notchSwitcherEnabled) as? Bool ?? true
         spaceToastEnabled = defaults.object(forKey: Key.spaceToastEnabled) as? Bool ?? true
+        paintHotkeyEnabled = defaults.object(forKey: Key.paintHotkeyEnabled) as? Bool ?? true
         menuBarAutoCollapseSeconds = defaults.object(forKey: Key.menuBarAutoCollapseSeconds) as? Int ?? 10
         soundVolume = (defaults.object(forKey: Key.soundVolume) as? Int)
             .map { min(max($0, Self.soundVolumeRange.lowerBound), Self.soundVolumeRange.upperBound) } ?? 6

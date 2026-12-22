@@ -353,6 +353,12 @@ final class NotchSpaceSwitcher {
         suppressUntilLeave = true
     }
 
+    /// Opens the paint window on this desktop.
+    func openPaint() {
+        hideImmediately()
+        PaintWindowController.shared.show()
+    }
+
     /// Adds a desktop at the end (Mission Control's "+").
     func addDesktop() {
         guard !isBusy else { return }
@@ -443,8 +449,8 @@ final class NotchSpaceSwitcher {
         let bannerHeight = hasScreenCapture ? 0 : Layout.bannerHeight
         let aspect = screen.frame.height / max(screen.frame.width, 1)
 
-        // One extra slot for the "+" (add desktop) card.
-        let count = spaces.count + 1
+        // Extra slots for the "+" (add desktop) and "그림판" cards.
+        let count = spaces.count + 2
         let available = min(screen.visibleFrame.width - 60, Layout.maxWidth) - Layout.sidePadding * 2
         // Prefer one row; shrink cards down to the minimum before wrapping.
         let oneRowWidth = (available - Layout.spacing * CGFloat(count - 1)) / CGFloat(count)
