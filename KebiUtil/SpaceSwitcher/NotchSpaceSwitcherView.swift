@@ -379,8 +379,8 @@ private struct AddDesktopCard: View {
 }
 
 /// Opens the paint window (see PaintWindowController).
-/// "도구 모음": the last card, split into four tiles — paint, the two office doors,
-/// and a spare slot.
+/// "도구 모음": the last card, split into four tiles — paint, the office door (1402호),
+/// and spare slots.
 private struct ToolsCard: View {
     let switcher: NotchSpaceSwitcher
 
@@ -400,11 +400,11 @@ private struct ToolsCard: View {
                         .frame(width: tileWidth, height: tileHeight)
                 }
                 HStack(spacing: gap) {
-                    DoorTile(door: DoorOpener.doors[1])
-                        .frame(width: tileWidth, height: tileHeight)
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        .frame(width: tileWidth, height: tileHeight)
+                    ForEach(0..<2, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            .frame(width: tileWidth, height: tileHeight)
+                    }
                 }
             }
             Text("도구 모음")

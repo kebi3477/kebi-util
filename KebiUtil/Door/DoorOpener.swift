@@ -30,7 +30,8 @@ final class DoorOpener {
         let name: String
     }
 
-    static let doors = [Door(id: "1", name: "1402호"), Door(id: "2", name: "1401호")]
+    /// 1401호 (id "2") is left out on purpose.
+    static let doors = [Door(id: "1", name: "1402호")]
 
     enum Status: Equatable {
         case idle, opening, opened, failed(String)
