@@ -61,7 +61,7 @@ struct NotchSpaceSwitcherView: View {
                 }
                 AddDesktopCard(switcher: switcher)
                     .opacity(switcher.draggingKey == nil ? 1 : 0.3)
-                PaintCard(switcher: switcher)
+                ToolsCard(switcher: switcher)
                     .opacity(switcher.draggingKey == nil ? 1 : 0.3)
             }
             .coordinateSpace(name: SpaceCard.gridSpace)
@@ -379,37 +379,148 @@ private struct AddDesktopCard: View {
 }
 
 /// Opens the paint window (see PaintWindowController).
-private struct PaintCard: View {
+/// "도구 모음": the last card, split into four tiles — paint, the two office doors,
+/// and a spare slot.
+private struct ToolsCard: View {
     let switcher: NotchSpaceSwitcher
-    @State private var hovering = false
 
     var body: some View {
+        let gap: CGFloat = 4
+        let tileWidth = (switcher.cardWidth - 8 - gap) / 2
+        let tileHeight = (switcher.previewHeight - gap) / 2
         VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.white.opacity(hovering ? 0.92 : 0.82))
-                Image(systemName: "scribble.variable")
-                    .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(Color(red: 0.9, green: 0.28, blue: 0.3))
+            VStack(spacing: gap) {
+                HStack(spacing: gap) {
+                    ToolTile(symbol: "scribble.variable", title: "그림판", tint: Color(red: 0.95, green: 0.38, blue: 0.4),
+                             help: "그림판 열기 (\(PaintWindowController.shortcutLabel))") {
+                        switcher.openPaint()
+                    }
+                    .frame(width: tileWidth, height: tileHeight)
+                    DoorTile(door: DoorOpener.doors[0])
+                        .frame(width: tileWidth, height: tileHeight)
+                }
+                HStack(spacing: gap) {
+                    DoorTile(door: DoorOpener.doors[1])
+                        .frame(width: tileWidth, height: tileHeight)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .frame(width: tileWidth, height: tileHeight)
+                }
             }
-            .frame(width: switcher.cardWidth - 8, height: switcher.previewHeight)
-            HStack(spacing: 6) {
-                Text("그림판")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(hovering ? 1 : 0.8))
-                Text(PaintWindowController.shortcutLabel)
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.45))
-            }
-            .padding(.horizontal, 2)
+            Text("도구 모음")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.8))
+                .padding(.horizontal, 2)
         }
         .padding(4)
         .frame(width: switcher.cardWidth, height: switcher.cardHeight, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .scaleEffect(hovering ? 1.03 : 1)
+    }
+}
+
+private struct ToolTile: View {
+    let symbol: String
+    let title: String
+    let tint: Color
+    var help: String = ""
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.white.opacity(hovering ? 0.16 : 0.09))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(hovering ? 1.04 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
         .onHover { hovering = $0 }
-        .onTapGesture { switcher.openPaint() }
-        .help("그림판 열기")
+        .help(help)
+    }
+}
+
+/// One tap opens the door (5 s, then it locks itself); the tile shows how it went.
+private struct DoorTile: View {
+    let door: DoorOpener.Door
+    @State private var hovering = false
+
+    var body: some View {
+        let opener = DoorOpener.shared
+        let status = opener.status(of: door)
+        Button {
+            opener.open(door)
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    switch status {
+                    case .opening:
+                        ProgressView().controlSize(.small).tint(.white)
+                    case .opened:
+                        Image(systemName: "door.left.hand.open")
+                            .foregroundStyle(Color(red: 0.3, green: 0.85, blue: 0.5))
+                    case .failed:
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Color(red: 1, green: 0.55, blue: 0.35))
+                    case .idle:
+                        Image(systemName: "door.left.hand.closed")
+                            .foregroundStyle(Color(red: 0.45, green: 0.72, blue: 1))
+                    }
+                }
+                .font(.system(size: 17, weight: .semibold))
+                .frame(height: 20)
+                Text(label(for: status))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(background(for: status))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(hovering ? 1.04 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
+        .animation(.easeOut(duration: 0.2), value: status)
+        .onHover { hovering = $0 }
+        .help(help(for: status))
+    }
+
+    private func label(for status: DoorOpener.Status) -> String {
+        switch status {
+        case .idle: return "\(door.name) 열기"
+        case .opening: return "여는 중…"
+        case .opened: return "열렸어요"
+        case .failed: return "열지 못했어요"
+        }
+    }
+
+    private func help(for status: DoorOpener.Status) -> String {
+        if case .failed(let reason) = status { return "\(door.name) 문을 열지 못했어요 — \(reason)" }
+        return "\(door.name) 문 열기 (5초 뒤 자동으로 잠겨요)"
+    }
+
+    private func background(for status: DoorOpener.Status) -> Color {
+        switch status {
+        case .opened: return Color(red: 0.2, green: 0.7, blue: 0.4).opacity(0.28)
+        case .failed: return Color(red: 1, green: 0.45, blue: 0.3).opacity(0.25)
+        default: return Color.white.opacity(hovering ? 0.16 : 0.09)
+        }
     }
 }
