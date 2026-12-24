@@ -380,7 +380,7 @@ private struct AddDesktopCard: View {
 
 /// Opens the paint window (see PaintWindowController).
 /// "도구 모음": the last card, split into four tiles — paint, the office door (1402호),
-/// and spare slots.
+/// "닫아도 안 잠김", and a spare slot.
 private struct ToolsCard: View {
     let switcher: NotchSpaceSwitcher
 
@@ -400,11 +400,11 @@ private struct ToolsCard: View {
                         .frame(width: tileWidth, height: tileHeight)
                 }
                 HStack(spacing: gap) {
-                    ForEach(0..<2, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            .frame(width: tileWidth, height: tileHeight)
-                    }
+                    SleepTile()
+                        .frame(width: tileWidth, height: tileHeight)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .frame(width: tileWidth, height: tileHeight)
                 }
             }
             Text("도구 모음")
@@ -448,6 +448,59 @@ private struct ToolTile: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
         .onHover { hovering = $0 }
         .help(help)
+    }
+}
+
+/// Lid-closed sleep on/off (`pmset disablesleep`); lit up while sleep is off.
+private struct SleepTile: View {
+    @State private var hovering = false
+
+    var body: some View {
+        let guardian = SleepGuard.shared
+        let on = guardian.isSleepDisabled
+        Button {
+            guardian.toggle()
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    if guardian.isBusy {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else if guardian.failed {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Color(red: 1, green: 0.55, blue: 0.35))
+                    } else {
+                        Image(systemName: on ? "laptopcomputer.and.arrow.down" : "moon.zzz.fill")
+                            .foregroundStyle(on ? Color(red: 1, green: 0.78, blue: 0.3) : Color(red: 0.7, green: 0.62, blue: 1))
+                    }
+                }
+                .font(.system(size: 17, weight: .semibold))
+                .frame(height: 20)
+                Text(guardian.failed ? "바꾸지 못했어요" : (on ? "닫아도 안 잠김" : "잠자기 켜짐"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(on ? Color(red: 1, green: 0.7, blue: 0.2).opacity(0.25) : Color.white.opacity(hovering ? 0.16 : 0.09))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(on ? Color(red: 1, green: 0.78, blue: 0.3).opacity(0.6) : .clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(hovering ? 1.04 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
+        .animation(.easeOut(duration: 0.2), value: on)
+        .onHover { hovering = $0 }
+        .onAppear { guardian.refresh() }
+        .help(on ? "지금은 덮개를 닫아도 안 잠들어요 — 누르면 원래대로 (pmset disablesleep 0)"
+                 : "누르면 덮개를 닫아도 안 잠들어요 (pmset disablesleep 1)")
     }
 }
 
